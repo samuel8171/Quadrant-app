@@ -8,7 +8,7 @@
 }
 
 .quadrant-list-view .quadrant-list-items {
-  gap: 11px;
+  gap: 8px;
   padding-bottom: 12px;
 }
 
@@ -17,8 +17,24 @@
   isolation: isolate;
 }
 
-.quadrant-list-actions {
-  display: none;
+.quadrant-list-actions { display: flex; flex: none; }
+.quadrant-list-actions button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.quadrant-list-actions button:active { background: rgba(255, 255, 255, .07); }
+.quadrant-list-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+@media (hover: hover) {
+  .quadrant-list-actions button:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
 }
 
 .quadrant-list-event[data-stacked]::after,
@@ -79,46 +95,6 @@
   display: block;
   margin-top: 3px;
   color: #c4e7b8;
-}
-
-@media (pointer: coarse) {
-  .quadrant-list-event .quadrant-list-drag,
-  .quadrant-list-event select {
-    min-height: 44px;
-  }
-
-  .quadrant-list-event .quadrant-list-drag {
-    flex-basis: 44px;
-  }
-}
-
-@media (max-width: 767px) {
-  .quadrant-list-view .quadrant-list-items { gap: 8px; }
-  .quadrant-list-view .quadrant-list-event { padding: 3px 6px; gap: 5px; }
-  .quadrant-list-event .quadrant-list-drag {
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-  }
-  .quadrant-list-event .quadrant-list-move { display: none; }
-  .quadrant-list-actions { display: flex; flex: none; }
-  .quadrant-list-actions button {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-  .quadrant-list-actions button:active { background: rgba(255, 255, 255, .07); }
-  .quadrant-list-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

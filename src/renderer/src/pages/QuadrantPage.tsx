@@ -42,6 +42,7 @@ import {
   type ViewState
 } from '../lib/quadrantMath'
 import { useCanvasGestures, type GestureContext } from '../hooks/useCanvasGestures'
+import { useQuadrantViewMode, type QuadrantViewMode } from '../hooks/useQuadrantViewMode'
 import { hasClipboardEvent, useAppStore } from '../state/appStore'
 
 const CANVAS_COLORS = {
@@ -260,7 +261,8 @@ export default function QuadrantPage(): JSX.Element {
   }, [events, anchorPositions, bounds])
 
   const [view, setView] = useState<ViewState>({ zoom: 1, panX: 0, panY: 0 })
-  const [viewMode, setViewMode] = useState<'canvas' | 'list'>('canvas')
+  const { pageRef, viewMode, showView, stopViewMotion } = useQuadrantViewMode()
+  const listScrollPosition = useRef(0)
   const [hasPreviousView, setHasPreviousView] = useState(false)
   const [isOverview, setIsOverview] = useState(false)
   const [groupDialogId, setGroupDialogId] = useState<string | null>(null)
@@ -1213,7 +1215,7 @@ export default function QuadrantPage(): JSX.Element {
     const next = clampOrigin(centeredOn(camera, rect), rect.width, rect.height, bounds)
     targetZoomRef.current = next.zoom
     applyView(next)
-    setViewMode('canvas')
+    showView('canvas')
   }
 
   const returnToPreviousView = (): void => {
@@ -1386,24 +1388,40 @@ export default function QuadrantPage(): JSX.Element {
   const anchorCard = selectedGroup && boardCards.find((card) =>
     card.group?.id === selectedGroup.id && card.event.quadrant === selectedGroup.anchorQuadrant)?.display
   const compass = { 1: '↗', 2: '↖', 3: '↙', 4: '↘' } as const
+  const switchView = (mode: QuadrantViewMode): void => {
+    if (mode === 'list' && viewMode !== 'list') {
+      gestures.cancel()
+      stopCameraMotion()
+    }
+    showView(mode, true)
+  }
 
   return (
-    <div className="quadrant-page" style={viewMode === 'canvas' ? CANVAS_COLORS : LIST_COLORS}>
+    <div ref={pageRef} className="quadrant-page" style={viewMode === 'canvas' ? CANVAS_COLORS : LIST_COLORS}>
       <header className="page-header quadrant-header">
         <h1>四象限</h1>
         <div className="quadrant-toolbar" aria-label="画布工具">
-          <div className="quadrant-view-toggle" role="group" aria-label="视图模式">
-            <button type="button" aria-pressed={viewMode === 'canvas'} onClick={() => setViewMode('canvas')}>画布</button>
-            <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表</button>
+          <div className="quadrant-view-toggle" role="group" aria-label="视图模式" data-mode={viewMode}>
+            <span className="quadrant-view-indicator" aria-hidden="true" />
+            <button type="button" aria-pressed={viewMode === 'canvas'} onClick={() => switchView('canvas')}>画布</button>
+            <button type="button" aria-pressed={viewMode === 'list'} onClick={() => switchView('list')}>列表</button>
           </div>
-          <button ref={addButtonRef} type="button" className="quadrant-tool-primary" onClick={openCreate}>＋ 添加</button>
-          {viewMode === 'canvas' && <button type="button" aria-pressed={isOverview} onClick={fitAll}>全览</button>}
-          {hasPreviousView && viewMode === 'canvas' && <button type="button" onClick={returnToPreviousView}>返回刚才位置</button>}
+          <div className="quadrant-toolbar-actions" data-view={viewMode}>
+            <button ref={addButtonRef} type="button" className="quadrant-tool-primary" onClick={openCreate}>＋ 添加</button>
+            <button type="button" className="quadrant-canvas-tool" disabled={viewMode === 'list'}
+              aria-pressed={isOverview} onClick={fitAll}>全览</button>
+            {hasPreviousView && (
+              <button type="button" className="quadrant-canvas-tool" disabled={viewMode === 'list'}
+                onClick={returnToPreviousView}>返回刚才位置</button>
+            )}
+          </div>
         </div>
       </header>
       {viewMode === 'canvas' ? <div
         ref={viewportRef}
         className="quadrant-viewport"
+        data-quadrant-view="canvas"
+        onPointerDownCapture={() => { stopViewMotion() }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -1602,6 +1620,8 @@ export default function QuadrantPage(): JSX.Element {
         <QuadrantList
           events={events}
           groups={groups}
+          scrollPosition={listScrollPosition}
+          onInteract={stopViewMotion}
           onEdit={(event) => { setSelectedId(event.id); setDetailId(event.id) }}
           onDelete={(event) => setDeletePendingId(event.id)}
           onMove={(event, quadrant) => moveEventToQuadrant(event.id, quadrant)}

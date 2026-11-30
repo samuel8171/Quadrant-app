@@ -21,11 +21,12 @@ const card = (page, id) => page.locator(`.event-card[data-event-id="${id}"]`)
 const listCard = (page, id) => page.locator(`.quadrant-list-event[data-event-id="${id}"]`)
 const toolbar = (page, name) => page.locator('.quadrant-toolbar').getByRole('button', { name, exact: true })
 
-async function withPage(viewport, events, test, { mobile = false, camera, canvasBounds } = {}) {
+async function withPage(viewport, events, test, { mobile = false, camera, canvasBounds, reducedMotion } = {}) {
   const context = await browser.newContext({
     viewport,
     isMobile: mobile,
     hasTouch: mobile,
+    reducedMotion,
     serviceWorkers: 'block'
   })
   const errors = []
@@ -98,10 +99,16 @@ async function matchingViewLayout() {
       }
       const choose = name => mobile ? toolbar(page, name).tap() : toolbar(page, name).click()
       await sameHeaderRow()
+      const switchPosition = await box(page.locator('.quadrant-view-toggle'))
       await choose('全览')
       await sameHeaderRow()
+      assert.deepEqual(await box(page.locator('.quadrant-view-toggle')), switchPosition)
+      const canvas = await box(page.locator('.quadrant-viewport'))
       await choose('列表')
+      await page.locator('.quadrant-list-view').waitFor()
       await sameHeaderRow()
+      assert.deepEqual(await box(page.locator('.quadrant-view-toggle')), switchPosition)
+      assert.deepEqual(await box(page.locator('.quadrant-list-view')), canvas)
       const grid = await page.locator('.quadrant-list-column').evaluateAll(elements => elements.map(element => {
         const rect = element.getBoundingClientRect()
         return { quadrant: element.dataset.quadrant, x: rect.x, y: rect.y, height: rect.height }
@@ -126,20 +133,87 @@ async function matchingViewLayout() {
   }
 }
 
-async function mobileListDetails() {
-  const item = event('phone-event', '手机事件', 2, -8, 5)
-  await withPage(tallPhone, [item], async page => {
-    await toolbar(page, '列表').tap()
+async function viewSwitchMotion() {
+  const events = Array.from({ length: 19 }, (_, i) => event(`view-${i}`, `切换测试 ${i}`, 2, -8, 5 + i * 2))
+  await withPage(tallPhone, events, async page => {
+    const camera = await viewTransform(page)
+    const choose = name => toolbar(page, name).tap()
+    const list = page.locator('.quadrant-page > .quadrant-list-view')
+    const canvas = page.locator('.quadrant-page > .quadrant-viewport')
+    const ghost = page.locator('.quadrant-view-snapshot')
+    const switchPosition = await box(page.locator('.quadrant-view-toggle'))
+    const motion = await toolbar(page, '列表').evaluate(button => {
+      button.click()
+      const snapshot = document.querySelector('.quadrant-view-snapshot')
+      const list = document.querySelector('.quadrant-page > .quadrant-list-view')
+      const handle = list.querySelector('.quadrant-list-drag')
+      const { x, y, width, height } = handle.getBoundingClientRect()
+      return {
+        exit: snapshot.getAnimations()[0].effect.getTiming().duration,
+        enter: list.getAnimations()[0].effect.getTiming().duration,
+        interactive: document.elementFromPoint(x + width / 2, y + height / 2)?.closest('.quadrant-list-drag') === handle
+      }
+    })
+    assert.deepEqual(motion, { exit: 110, enter: 180, interactive: true })
+    await page.waitForFunction(() => {
+      const marker = document.querySelector('.quadrant-view-indicator').getBoundingClientRect()
+      const selected = document.querySelector('.quadrant-view-toggle [aria-pressed="true"]').getBoundingClientRect()
+      return Math.abs(marker.left - selected.left) <= 1 && Math.abs(marker.width - selected.width) <= 1
+    })
+    assert.deepEqual(await box(page.locator('.quadrant-view-toggle')), switchPosition)
+    await list.evaluate(el => { el.scrollTop = 260 })
+    await choose('画布')
+    await canvas.waitFor()
+    await ghost.waitFor({ state: 'detached' })
+    assert.deepEqual(await viewTransform(page), camera)
+    await choose('列表')
+    await list.waitFor()
+    assert.equal(await list.evaluate(el => el.scrollTop), 260)
+    await ghost.waitFor({ state: 'detached' })
+
+    await page.evaluate(() => {
+      const [canvas, list] = document.querySelectorAll('.quadrant-view-toggle button')
+      canvas.click()
+      list.click()
+      canvas.click()
+    })
+    await canvas.waitFor()
+    await ghost.waitFor({ state: 'detached' })
+    assert.equal(await toolbar(page, '画布').getAttribute('aria-pressed'), 'true')
+    assert.equal(await list.count(), 0)
+  }, { mobile: true, camera: { x: 3, y: 4, zoom: 1.5 }, reducedMotion: 'no-preference' })
+
+  await withPage(desktop, events, async page => {
+    await toolbar(page, '列表').click()
+    const list = page.locator('.quadrant-page > .quadrant-list-view')
+    await list.waitFor()
+    assert.equal(await page.locator('.quadrant-view-snapshot').count(), 0)
+    assert.equal(await list.evaluate(el => el.getAnimations().length), 0)
+    assert.equal(await page.locator('.quadrant-view-indicator').evaluate(el => getComputedStyle(el).transitionProperty), 'none')
+  }, { reducedMotion: 'reduce' })
+  console.log('PASS fixed switch, sliding indicator, workspace clips, camera/scroll restore and reduced motion')
+}
+
+async function listDetails(viewport, mobile) {
+  const item = event('list-event', '测试事件', 2, -8, 5)
+  await withPage(viewport, [item], async page => {
+    const activate = locator => mobile ? locator.tap() : locator.click()
+    await activate(toolbar(page, '列表'))
     const row = listCard(page, item.id)
     assert((await box(row)).height <= 54, 'A short card fits on a compact row')
     assert.equal(await row.locator('.quadrant-list-drag').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
-    assert.equal(await row.locator('select').isVisible(), false)
-    await row.getByRole('button', { name: '详细信息「手机事件」' }).tap()
+    assert.equal(await row.locator('select').count(), 0)
+    const info = row.getByRole('button', { name: '详细信息「测试事件」' })
+    if (!mobile) {
+      await row.locator('.quadrant-list-drag').press('Enter')
+      assert.equal(await info.evaluate(el => document.activeElement === el), true)
+    }
+    await activate(info)
 
     const detail = page.locator('.modal').filter({ has: page.getByRole('heading', { name: '事件详细信息' }) })
     await detail.waitFor()
     const title = detail.getByLabel('名称')
-    assert.equal(await title.evaluate(el => document.activeElement === el), false)
+    if (mobile) assert.equal(await title.evaluate(el => document.activeElement === el), false)
     await detail.getByLabel('备注').fill('照片操作期间的未保存备注')
     const png = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
@@ -151,7 +225,7 @@ async function mobileListDetails() {
     })
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      detail.getByRole('button', { name: '添加照片' }).tap()
+      activate(detail.getByRole('button', { name: '添加照片' }))
     ])
     await chooser.setFiles({ name: 'probe.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
     await detail.getByRole('img', { name: '第 1 张照片' }).waitFor()
@@ -159,29 +233,33 @@ async function mobileListDetails() {
     assert.equal(await detail.getByLabel('备注').inputValue(), '照片操作期间的未保存备注')
 
     const confirm = page.locator('.confirm-modal')
-    await detail.getByRole('button', { name: '删除第 1 张照片' }).tap()
-    await confirm.getByRole('button', { name: '取消', exact: true }).tap()
+    await activate(detail.getByRole('button', { name: '删除第 1 张照片' }))
+    await activate(confirm.getByRole('button', { name: '取消', exact: true }))
     await confirm.waitFor({ state: 'detached' })
     assert.equal(await detail.getByRole('img', { name: '第 1 张照片' }).count(), 1)
-    await detail.getByRole('button', { name: '删除第 1 张照片' }).tap()
-    await confirm.getByRole('button', { name: '确认', exact: true }).tap()
+    await activate(detail.getByRole('button', { name: '删除第 1 张照片' }))
+    await activate(confirm.getByRole('button', { name: '确认', exact: true }))
     await confirm.waitFor({ state: 'detached' })
     await persisted(page, data => {
       const target = data.events.find(event => event.id === item.id)
       return target && !target.photos?.length
     })
     assert.equal(await detail.getByLabel('备注').inputValue(), '照片操作期间的未保存备注')
-    await detail.getByRole('button', { name: '保存', exact: true }).tap()
+    await detail.getByLabel('所属象限').selectOption('3')
+    await activate(detail.getByRole('button', { name: '保存', exact: true }))
     await detail.waitFor({ state: 'detached' })
-    await persisted(page, data => data.events.find(event => event.id === item.id)?.remark === '照片操作期间的未保存备注')
+    await persisted(page, data => {
+      const target = data.events.find(event => event.id === item.id)
+      return target?.remark === '照片操作期间的未保存备注' && target.quadrant === 3
+    })
 
-    await row.getByRole('button', { name: '删除事件「手机事件」' }).tap()
-    assert.match(await confirm.locator('.confirm-message').innerText(), /手机事件/)
-    await confirm.getByRole('button', { name: '确认', exact: true }).tap()
+    await activate(row.getByRole('button', { name: '删除事件「测试事件」' }))
+    assert.match(await confirm.locator('.confirm-message').innerText(), /测试事件/)
+    await activate(confirm.getByRole('button', { name: '确认', exact: true }))
     await row.waitFor({ state: 'detached' })
     await persisted(page, data => !data.events.some(event => event.id === item.id))
-    console.log('PASS compact mobile row, shared detail, photo add and delete, draft retention and event deletion')
-  }, { mobile: true })
+    console.log('PASS compact list row, editing, photo add/delete and event deletion at', viewport.width)
+  }, { mobile })
 }
 
 async function overview(viewport, mobile) {
@@ -499,7 +577,9 @@ async function touchCanvas() {
 
 const scenarios = [
   ['matching view layout', matchingViewLayout],
-  ['mobile list details and photos', mobileListDetails],
+  ['view switch motion', viewSwitchMotion],
+  ['mobile list details and photos', () => listDetails(tallPhone, true)],
+  ['desktop list details and photos', () => listDetails(desktop, false)],
   ['desktop overview', () => overview(desktop, false)],
   ['375px overview', () => overview(shortPhone, true)],
   ['390px overview', () => overview(tallPhone, true)],

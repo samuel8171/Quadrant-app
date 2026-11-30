@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Info, Trash2 } from 'lucide-react'
 import type { EventGroup, Quadrant, QuadrantEvent } from '../../../shared/types'
@@ -9,6 +9,8 @@ import './quadrant-list.css'
 interface Props {
   events: QuadrantEvent[]
   groups: EventGroup[]
+  scrollPosition: { current: number }
+  onInteract: () => void
   onEdit: (event: QuadrantEvent) => void
   onDelete: (event: QuadrantEvent) => void
   onMove: (event: QuadrantEvent, quadrant: Quadrant) => void
@@ -17,7 +19,6 @@ interface Props {
   onGroupDrop: (event: QuadrantEvent, target: QuadrantEvent) => void
 }
 
-const MOVE_OPTIONS: Quadrant[] = [1, 2, 4, 3]
 const DRAG_THRESHOLD = 8
 const DWELL_MS = 400
 const DWELL_SLOP = 6
@@ -111,9 +112,14 @@ function clearDrag(state: DragState): void {
   if (state.handle.hasPointerCapture(state.pointerId)) state.handle.releasePointerCapture(state.pointerId)
 }
 
-export default function QuadrantList({ events, groups, onEdit, onDelete, onMove, onMoveGroup, onOpenGroup, onGroupDrop }: Props): JSX.Element {
+export default function QuadrantList({
+  events, groups, scrollPosition, onInteract, onEdit, onDelete, onMove, onMoveGroup, onOpenGroup, onGroupDrop
+}: Props): JSX.Element {
   const dragRef = useRef<DragState | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = scrollPosition.current
+  }, [scrollPosition])
   const [preview, setPreview] = useState<DragPreview | null>(null)
   const rows = useMemo(() => makeRows(events, groups), [events, groups])
   const eventsById = useMemo(() => new Map(events.map((event) => [event.id, event])), [events])
@@ -260,24 +266,10 @@ export default function QuadrantList({ events, groups, onEdit, onDelete, onMove,
     else onMove(source, drop.quadrant)
   }
 
-  const moveFromSelect = (row: Row, destination: Quadrant): void => {
-    const { event, group } = row
-    if (event.quadrant === destination) return
-    if (isMainStack(row)) onMoveGroup(event, destination)
-    else onMove(event, destination)
-    requestAnimationFrame(() => {
-      const column = listRef.current?.querySelector(`.quadrant-list-column[data-quadrant="${destination}"]`)
-      const cards = column?.querySelectorAll<HTMLElement>('.quadrant-list-event')
-      const replacement = Array.from(cards ?? []).find((card) => group
-        ? card.dataset.groupId === group.id : card.dataset.eventId === event.id)
-      const focus = replacement?.querySelector<HTMLElement>('select') ??
-        replacement?.querySelector<HTMLElement>('.quadrant-list-title')
-      focus?.focus()
-    })
-  }
-
   return (
-    <div ref={listRef} className="quadrant-list-view"
+    <div ref={listRef} className="quadrant-list-view" data-quadrant-view="list"
+      onPointerDownCapture={onInteract}
+      onScroll={(event) => { scrollPosition.current = event.currentTarget.scrollTop }}
       onPointerMove={move} onPointerUp={finish}
       onPointerCancel={(event) => finish(event, true)}
       onLostPointerCapture={(event) => finish(event, true)}>
@@ -306,11 +298,8 @@ export default function QuadrantList({ events, groups, onEdit, onDelete, onMove,
                         onPointerDown={(pointer) => begin(row, pointer)}
                         onClick={(click) => {
                           if (click.detail !== 0) return
-                          const card = click.currentTarget.closest('article')
-                          const select = card?.querySelector('select')
-                          const detail = card?.querySelector<HTMLButtonElement>('.quadrant-list-detail')
-                          if (select?.getClientRects().length) select.focus()
-                          else detail?.focus()
+                          const action = mainStack ? '.quadrant-list-title' : '.quadrant-list-detail'
+                          click.currentTarget.closest('article')?.querySelector<HTMLButtonElement>(action)?.focus()
                         }}>
                         <span aria-hidden="true">⠿</span>
                       </button>
@@ -323,15 +312,6 @@ export default function QuadrantList({ events, groups, onEdit, onDelete, onMove,
                       </button>
                       {!group && event.deadline && <small>截止 {new Date(event.deadline).toLocaleString()}</small>}
                     </div>
-                    {canMove && (
-                      <label className="quadrant-list-move">
-                        {mainStack ? '整组移到' : '移动到'}
-                        <select aria-label={`${mainStack ? '整组移动' : '移动'}「${title}」`}
-                          value={q} onChange={(change) => moveFromSelect(row, Number(change.currentTarget.value) as Quadrant)}>
-                          {MOVE_OPTIONS.map((dest) => <option key={dest} value={dest}>{QUADRANT_META[dest].label}</option>)}
-                        </select>
-                      </label>
-                    )}
                     <div className="quadrant-list-actions">
                       <button type="button" className="quadrant-list-detail" aria-label={`详细信息「${event.text}」`}
                         title="详细信息" onClick={() => onEdit(event)}>
