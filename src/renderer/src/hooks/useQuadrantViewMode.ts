@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { hasDesktopWallpaper } from '../lib/desktopWallpaper'
 import { MOTION_EASE, MOTION_SETTLE_MS } from '../lib/motion'
 
 export type QuadrantViewMode = 'canvas' | 'list'
@@ -73,9 +72,9 @@ export function useQuadrantViewMode() {
       return
     }
 
-    // Keep the real pane in its final geometry and available for the first press.
-    const wallpaper = hasDesktopWallpaper()
-    const ghost = wallpaper ? undefined : snapshot(root, outgoing)
+    // Relative offsets keep the glass sampling through the view change.
+    const pageGlass = document.documentElement.hasAttribute('data-page-glass')
+    const ghost = pageGlass ? undefined : snapshot(root, outgoing)
     flushSync(() => setViewMode(mode))
     const incoming = pane(root, mode)
     if (!incoming) {
@@ -86,7 +85,7 @@ export function useQuadrantViewMode() {
       { opacity: 1, transform: 'translateX(0)' },
       { opacity: 0, transform: `translateX(${mode === 'list' ? -6 : 6}px)` }
     ], { duration: 110, easing: MOTION_EASE, fill: 'forwards' })
-    const enterFrames = wallpaper
+    const enterFrames = pageGlass
       ? [{ left: mode === 'list' ? '12px' : '-12px' }, { left: '0px' }]
       : [{ opacity: .24 }, { opacity: 1 }]
     const enter = incoming.animate(enterFrames, {

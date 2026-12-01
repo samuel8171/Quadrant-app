@@ -32,50 +32,50 @@ html[data-desktop-wallpaper] .content {
   background: rgb(12 15 21 / .14);
 }
 
-/* Relative offsets keep the glass sampling the wallpaper during a page change. */
-html[data-desktop-wallpaper] :is(
+/* Relative offsets keep the glass sampling the backdrop during a page change. */
+html[data-page-glass] :is(
   .page-switch-up, .page-switch-down, .page-enter-right, .page-enter-left, .day-open,
   .week-slide-left, .week-slide-right, .day-slide-left, .day-slide-right
 ):not(:where(.page-switch--mine)) {
-  --wallpaper-entry-x: 0px;
-  --wallpaper-entry-y: 0px;
+  --glass-entry-x: 0px;
+  --glass-entry-y: 0px;
   position: relative;
-  animation-name: wallpaper-page-enter;
+  animation-name: glass-page-enter;
 }
 
-html[data-desktop-wallpaper] .page-switch-up { --wallpaper-entry-y: 16px; }
-html[data-desktop-wallpaper] .page-switch-down { --wallpaper-entry-y: -16px; }
+html[data-page-glass] .page-switch-up { --glass-entry-y: 16px; }
+html[data-page-glass] .page-switch-down { --glass-entry-y: -16px; }
 
-html[data-desktop-wallpaper] :is(.page-enter-right, .week-slide-left, .day-slide-left, .day-open) {
-  --wallpaper-entry-x: 18px;
+html[data-page-glass] :is(.page-enter-right, .week-slide-left, .day-slide-left, .day-open) {
+  --glass-entry-x: 18px;
 }
 
-html[data-desktop-wallpaper] :is(.page-enter-left, .week-slide-right, .day-slide-right) {
-  --wallpaper-entry-x: -18px;
+html[data-page-glass] :is(.page-enter-left, .week-slide-right, .day-slide-right) {
+  --glass-entry-x: -18px;
 }
 
-html[data-desktop-wallpaper] .day-close {
+html[data-page-glass] .day-close {
   position: relative;
-  animation-name: wallpaper-page-exit;
+  animation-name: glass-page-exit;
 }
 
-html[data-desktop-wallpaper] [data-quadrant-view] {
+html[data-page-glass] [data-quadrant-view] {
   position: relative;
 }
 
-@keyframes wallpaper-page-enter {
-  from { top: var(--wallpaper-entry-y, 0px); left: var(--wallpaper-entry-x, 0px); }
+@keyframes glass-page-enter {
+  from { top: var(--glass-entry-y, 0px); left: var(--glass-entry-x, 0px); }
   to { top: 0; left: 0; }
 }
 
-@keyframes wallpaper-page-exit {
+@keyframes glass-page-exit {
   from { left: 0; }
   to { left: 36px; }
 }
 
 /* Blur each panel once. Rows, badges and controls tint the glass already beneath them. */
-html[data-desktop-wallpaper] :is(.sidebar, .storage-notice),
-html[data-desktop-wallpaper] .content :is(
+html[data-page-glass] :is(.login-card, .storage-notice),
+html[data-page-glass] .content :is(
   .page-header, .subtask-topbar, .goal-column, .group-card, .quadrant-list-column,
   .week-grid, .day-scroll, .preset-panel, .settle-card,
   .review-sliders, .review-writing-area, .review-records, .week-ledger
@@ -86,23 +86,38 @@ html[data-desktop-wallpaper] .content :is(
   backdrop-filter: var(--page-glass-filter);
 }
 
-html[data-desktop-wallpaper] .sidebar {
-  --page-glass-background: linear-gradient(140deg, rgb(190 214 248 / .09), transparent 55%),
-    rgb(17 23 32 / .60);
+@media (min-width: 768px) {
+  html[data-page-glass] .sidebar {
+    background: linear-gradient(140deg, rgb(190 214 248 / .09), transparent 55%),
+      rgb(17 23 32 / .60);
+    border: 0;
+    -webkit-backdrop-filter: var(--page-glass-filter);
+    backdrop-filter: var(--page-glass-filter);
+  }
 }
 
-html[data-desktop-wallpaper] .content :is(
+/* The dashboard cards share one filtered backdrop on the web. */
+html[data-web-glass] .mine-content {
+  -webkit-backdrop-filter: var(--page-glass-filter);
+  backdrop-filter: var(--page-glass-filter);
+}
+
+html[data-web-glass] .mine-page-header {
+  --page-glass-filter: none;
+}
+
+html[data-page-glass] .content :is(
   .page-header, .subtask-topbar, .goal-column, .week-grid, .day-scroll,
   .review-writing-area, .review-records
 ) {
   border-radius: var(--radius-lg);
 }
 
-html[data-desktop-wallpaper] .content :is(.page-header, .subtask-topbar) {
+html[data-page-glass] .content :is(.page-header, .subtask-topbar) {
   padding: 8px 12px;
 }
 
-html[data-desktop-wallpaper] .content :is(
+html[data-page-glass] .content :is(
   .goal-card, .subtask-card, .preset-card:not(.preset-drag-ghost), .review-record-row:not(:hover),
   .review-slider-value, .review-btn.ghost, .storage-notice button
 ) {
@@ -110,19 +125,19 @@ html[data-desktop-wallpaper] .content :is(
     rgb(14 19 27 / .32);
 }
 
-html[data-desktop-wallpaper] .content .review-textarea {
+html[data-page-glass] .content .review-textarea {
   background: transparent;
 }
 
-html[data-desktop-wallpaper] .content .review-textarea:not(:focus) {
+html[data-page-glass] .content .review-textarea:not(:focus) {
   border-color: transparent;
 }
 
-html[data-desktop-wallpaper] .content .review-textarea::placeholder {
+html[data-page-glass] .content .review-textarea::placeholder {
   color: var(--text-secondary);
 }
 
-html[data-desktop-wallpaper] .content .quadrant-viewport {
+html[data-page-glass] .content .quadrant-viewport {
   background: rgb(12 14 18 / .24);
 }
 

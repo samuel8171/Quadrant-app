@@ -108,7 +108,7 @@ export default function WeeklyPage(): JSX.Element {
         slideClass={daySlide ? `day-slide-${daySlide}` : undefined}
         onAnimationEnd={(e) => {
           if (closing && e.target === e.currentTarget &&
-            (e.animationName === 'day-close' || e.animationName === 'wallpaper-page-exit')) finishClose()
+            (e.animationName === 'day-close' || e.animationName === 'glass-page-exit')) finishClose()
         }}
       />
     ) : (

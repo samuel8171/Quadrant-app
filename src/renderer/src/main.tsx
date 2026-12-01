@@ -4,6 +4,7 @@ import App from './App'
 import DesktopTitleBar from './components/DesktopTitleBar'
 import ErrorBoundary from './components/ErrorBoundary'
 import { restoreDesktopWallpaper } from './lib/desktopWallpaper'
+import { isDesktopRuntime } from './lib/platformApi'
 import './styles/theme.css'
 import './styles/page-glass.css'
 
@@ -23,7 +24,12 @@ if (isStandalone) {
   document.documentElement.dataset.standalone = 'true'
 }
 
-restoreDesktopWallpaper()
+if (isDesktopRuntime()) {
+  restoreDesktopWallpaper()
+} else {
+  document.documentElement.setAttribute('data-web-glass', '')
+  document.documentElement.setAttribute('data-page-glass', '')
+}
 
 const windowControls = window.quadrantWindow
 if (windowControls) document.documentElement.setAttribute('data-desktop-titlebar', '')

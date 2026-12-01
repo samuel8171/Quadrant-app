@@ -19,6 +19,7 @@ export function hasDesktopWallpaper(): boolean {
 function applyWallpaper(wallpaper: Wallpaper): void {
   const root = document.documentElement
   const enabled = wallpaper.image.startsWith(JPEG_PREFIX)
+  root.toggleAttribute('data-page-glass', enabled)
   if (enabled) {
     root.style.setProperty('--desktop-wallpaper', `url(${JSON.stringify(wallpaper.image)})`)
     root.setAttribute('data-desktop-wallpaper', '')
