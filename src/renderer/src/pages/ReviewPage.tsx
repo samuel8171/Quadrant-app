@@ -108,7 +108,7 @@ export default function ReviewPage(): JSX.Element {
   if (view === 'records') {
     return (
       <div ref={pageRef} className="review-page">
-        <div className={`review-view ${navDir === 'forward' ? 'page-enter-right' : ''}`}>
+        <div key="records" className={`review-view ${navDir === 'forward' ? 'page-enter-right' : ''}`}>
           <header className="page-header review-header">
             <button className="back-btn review-back" onClick={backCompose}>
               <ArrowLeft size={16} />
@@ -125,7 +125,7 @@ export default function ReviewPage(): JSX.Element {
 
   return (
     <div ref={pageRef} className="review-page">
-      <div className={`review-view review-compose ${navDir === 'back' ? 'page-enter-left' : ''}`}>
+      <div key="compose" className={`review-view review-compose ${navDir === 'back' ? 'page-enter-left' : ''}`}>
         <header className="page-header review-header">
           <h1>周日复盘</h1>
           <span className="title-underline" />

@@ -7,6 +7,8 @@ import {
   type RefractionMode
 } from '../lib/glassSettings'
 import { useClosing } from '../hooks/useClosing'
+import { isDesktopRuntime } from '../lib/platformApi'
+import DesktopWallpaperPicker from './DesktopWallpaperPicker'
 import GlassModal from './glass/GlassModal'
 import GlassSurface from './glass/GlassSurface'
 
@@ -31,7 +33,7 @@ interface Props {
 const BLUR_MASK_THRESHOLD_PX = 12
 
 export default function GlassSettingsDialog({ onClose }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose, 200)
+  const { closing, close } = useClosing(onClose)
   const s = useGlassStore()
 
   const blurPx = effectiveBlurPx(s.blurAmount)
@@ -46,6 +48,7 @@ export default function GlassSettingsDialog({ onClose }: Props): JSX.Element {
   return (
     <GlassModal closing={closing} onMaskClick={close} className="glass-settings" contentWidth="min(420px, calc(100vw - 96px))">
       <h3>外观 · 液态玻璃</h3>
+      {isDesktopRuntime() && <DesktopWallpaperPicker />}
 
       <div className={`glass-engine${isFallback ? ' fallback' : ''}`}>
         <span className="glass-engine-tag">

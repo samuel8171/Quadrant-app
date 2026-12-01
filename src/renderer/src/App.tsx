@@ -95,7 +95,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     // 保存防抖是 500ms，而浏览器/Electron 关闭页面时不会等定时器。
-    const onHide = (): void => saveNow()
+    const onHide = (): void => { void saveNow().catch(() => undefined) }
     window.addEventListener('pagehide', onHide)
     window.addEventListener('beforeunload', onHide)
     return () => {
@@ -139,7 +139,7 @@ export default function App(): JSX.Element {
           </details>
         ) : (
           <div
-            className={`page-switch${firstRef.current ? '' : ` page-switch-${dir}`}`}
+            className={`page-switch${page === 'mine' ? ' page-switch--mine' : ''}${firstRef.current ? '' : ` page-switch-${dir}`}`}
             key={page}
           >
             {page === 'goals' && <GoalsPage />}

@@ -1,8 +1,11 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+import DesktopTitleBar from './components/DesktopTitleBar'
 import ErrorBoundary from './components/ErrorBoundary'
+import { restoreDesktopWallpaper } from './lib/desktopWallpaper'
 import './styles/theme.css'
+import './styles/page-glass.css'
 
 /*
  * PWA standalone 检测：在 React 挂载前同步打标，避免首帧用错高度再跳一次。
@@ -20,8 +23,14 @@ if (isStandalone) {
   document.documentElement.dataset.standalone = 'true'
 }
 
+restoreDesktopWallpaper()
+
+const windowControls = window.quadrantWindow
+if (windowControls) document.documentElement.setAttribute('data-desktop-titlebar', '')
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
+    {windowControls && <DesktopTitleBar controls={windowControls} />}
     {/*
       顶层错误边界。此前没有它，任何一处渲染期异常都会让 React 卸载整棵树、
       窗口只剩底色——「桌面端打开无画面」有一半是它放大的（另一半见

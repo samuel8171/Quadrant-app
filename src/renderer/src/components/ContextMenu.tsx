@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ClipboardPaste, Copy, Eraser, ImagePlus, Info, Save, Scissors, Trash2 } from 'lucide-react'
 import { useClosing } from '../hooks/useClosing'
 import GlassSurface from './glass/GlassSurface'
@@ -46,7 +48,15 @@ export default function ContextMenu({
   onAction,
   onClose
 }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose, 140)
+  const { closing, close } = useClosing(onClose)
+  useEffect(() => {
+    const onDown = (e: PointerEvent): void => {
+      if (e.button !== 0 || (e.target as Element | null)?.closest('.gs-layer--menu')) return
+      close()
+    }
+    window.addEventListener('pointerdown', onDown)
+    return () => window.removeEventListener('pointerdown', onDown)
+  }, [close])
   const items = menu.eventId
     ? ITEMS.filter(
         (item) =>
@@ -67,7 +77,7 @@ export default function ContextMenu({
   const rowH = useMenuRowHeight()
   const geo = menuGeometry(menu.x, menu.y, items.length, rowH)
 
-  return (
+  return createPortal(
     <GlassSurface
       center={geo.center}
       contentWidth={geo.contentWidth}
@@ -91,6 +101,7 @@ export default function ContextMenu({
           {label}
         </button>
       ))}
-    </GlassSurface>
+    </GlassSurface>,
+    document.body
   )
 }

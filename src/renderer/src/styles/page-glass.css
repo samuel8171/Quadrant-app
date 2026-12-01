@@ -1,0 +1,150 @@
+:root {
+  --page-glass-background: linear-gradient(140deg, rgb(190 214 248 / .08), transparent 65%),
+    rgb(20 25 34 / .50);
+  --page-glass-filter: blur(min(var(--gs-blur, 12px), 12px)) saturate(120%);
+}
+
+.page-glass-material {
+  background: var(--page-glass-background);
+}
+
+html[data-desktop-wallpaper] {
+  --wallpaper-shade: linear-gradient(rgb(10 12 17 / .36), rgb(10 12 17 / .53));
+}
+
+html[data-desktop-wallpaper] body {
+  background: var(--wallpaper-shade), var(--desktop-wallpaper) center / cover no-repeat, var(--bg);
+}
+
+/* Static dashboard cards share a wallpaper texture prepared once when the user picks an image. */
+html[data-desktop-wallpaper-frosted] .page-glass-material {
+  background:
+    linear-gradient(140deg, rgb(202 223 253 / .10), rgb(16 23 33 / .50)),
+    var(--wallpaper-shade) center / cover fixed,
+    var(--desktop-wallpaper-frosted) center / cover no-repeat fixed;
+}
+
+html[data-desktop-wallpaper]:not([data-desktop-wallpaper-frosted]) .page-glass-material {
+  backdrop-filter: blur(4px);
+}
+
+html[data-desktop-wallpaper] .content {
+  background: rgb(12 15 21 / .14);
+}
+
+/* Relative offsets keep the glass sampling the wallpaper during a page change. */
+html[data-desktop-wallpaper] :is(
+  .page-switch-up, .page-switch-down, .page-enter-right, .page-enter-left, .day-open,
+  .week-slide-left, .week-slide-right, .day-slide-left, .day-slide-right
+):not(:where(.page-switch--mine)) {
+  --wallpaper-entry-x: 0px;
+  --wallpaper-entry-y: 0px;
+  position: relative;
+  animation-name: wallpaper-page-enter;
+}
+
+html[data-desktop-wallpaper] .page-switch-up { --wallpaper-entry-y: 16px; }
+html[data-desktop-wallpaper] .page-switch-down { --wallpaper-entry-y: -16px; }
+
+html[data-desktop-wallpaper] :is(.page-enter-right, .week-slide-left, .day-slide-left, .day-open) {
+  --wallpaper-entry-x: 18px;
+}
+
+html[data-desktop-wallpaper] :is(.page-enter-left, .week-slide-right, .day-slide-right) {
+  --wallpaper-entry-x: -18px;
+}
+
+html[data-desktop-wallpaper] .day-close {
+  position: relative;
+  animation-name: wallpaper-page-exit;
+}
+
+html[data-desktop-wallpaper] [data-quadrant-view] {
+  position: relative;
+}
+
+@keyframes wallpaper-page-enter {
+  from { top: var(--wallpaper-entry-y, 0px); left: var(--wallpaper-entry-x, 0px); }
+  to { top: 0; left: 0; }
+}
+
+@keyframes wallpaper-page-exit {
+  from { left: 0; }
+  to { left: 36px; }
+}
+
+/* Blur each panel once. Rows, badges and controls tint the glass already beneath them. */
+html[data-desktop-wallpaper] :is(.sidebar, .storage-notice),
+html[data-desktop-wallpaper] .content :is(
+  .page-header, .subtask-topbar, .goal-column, .group-card, .quadrant-list-column,
+  .week-grid, .day-scroll, .preset-panel, .settle-card,
+  .review-sliders, .review-writing-area, .review-records, .week-ledger
+) {
+  background: var(--page-glass-background);
+  border: 0;
+  -webkit-backdrop-filter: var(--page-glass-filter);
+  backdrop-filter: var(--page-glass-filter);
+}
+
+html[data-desktop-wallpaper] .sidebar {
+  --page-glass-background: linear-gradient(140deg, rgb(190 214 248 / .09), transparent 55%),
+    rgb(17 23 32 / .60);
+}
+
+html[data-desktop-wallpaper] .content :is(
+  .page-header, .subtask-topbar, .goal-column, .week-grid, .day-scroll,
+  .review-writing-area, .review-records
+) {
+  border-radius: var(--radius-lg);
+}
+
+html[data-desktop-wallpaper] .content :is(.page-header, .subtask-topbar) {
+  padding: 8px 12px;
+}
+
+html[data-desktop-wallpaper] .content :is(
+  .goal-card, .subtask-card, .preset-card:not(.preset-drag-ghost), .review-record-row:not(:hover),
+  .review-slider-value, .review-btn.ghost, .storage-notice button
+) {
+  background: linear-gradient(150deg, rgb(192 216 247 / .10), transparent 70%),
+    rgb(14 19 27 / .32);
+}
+
+html[data-desktop-wallpaper] .content .review-textarea {
+  background: transparent;
+}
+
+html[data-desktop-wallpaper] .content .review-textarea:not(:focus) {
+  border-color: transparent;
+}
+
+html[data-desktop-wallpaper] .content .review-textarea::placeholder {
+  color: var(--text-secondary);
+}
+
+html[data-desktop-wallpaper] .content .quadrant-viewport {
+  background: rgb(12 14 18 / .24);
+}
+
+.desktop-wallpaper-picker {
+  margin: 12px 0;
+  padding: 9px 10px 10px;
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.desktop-wallpaper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.desktop-wallpaper-actions .modal-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.desktop-wallpaper-picker p {
+  margin: 8px 0 0;
+}

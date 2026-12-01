@@ -267,15 +267,6 @@
   pointer-events: none;
 }
 
-/*
- * 动画包装层。零尺寸静态盒，正好落在锚点原点上。
- *
- * 库渲染的是一个 Fragment（面板 + 两个底色层 + 两条镜面边），本组件不能只给
- * "面板"套壳，所以把整个片段包进来：入场的缩放与淡入要带着镜面边一起走。
- *
- * 必须保持静态且 0×0：动画期间它带 transform，会临时成为后代的包含块；
- * 只要它的原点与锚点原点重合，面板的绝对定位前后落在同一处，不会跳。
- */
 .gs-anim {
   position: static;
   width: 0;
@@ -551,39 +542,18 @@
  * 三、入场 / 退场
  * ========================================================================== */
 
-/*
- * 入场 / 退场：**内容层负责缩放，材质板只做淡入淡出**（2026-09-27 第十六轮拆分）。
- *
- * 为什么两处曲线不同：材质板带着 `backdrop-filter`，而对带 backdrop-filter 的元素
- * 逐帧改 `transform` 会让浏览器每帧重算一次背景采样（采样区域随缩放变化）——
- * 这是移动端最典型的玻璃卡顿来源。纯 `opacity` 变化只需要复用一个已经算好的结果
- * 再改 alpha，代价小一个量级。
- *
- * 观感上几乎没有差别：材质板是一块柔软的染色磨砂，"从 94% 长到 100%" 肉眼看不出来；
- * 真正被看见的"弹出感"来自内容层的缩放。而且淡入早期材质板本来就近乎全透明，
- * 两处尺寸差 6% 的那 200ms 恰好落在它最看不出来的时候。
- *
- * 仍然不能挂到锚点或库根节点上，理由见下。
- *
- *   · 不能挂库的根节点：CSS 动画对 transform 的声明**优先于内联样式**，而库
- *     正是用内联 transform 做居中。给它加 `pop-in`（动画 scale）会把居中的
- *     translate(-50%,-50%) 整个顶掉，面板从中心定位跳到左上角定位，200ms 后再
- *     跳回来——肉眼可见的一次闪动。
- *   · 不能挂锚点：动画期间锚点带 transform，而它是材质板唯一的祖先 ——
- *     材质板的 backdrop 会被抽干，弹窗会"先没有玻璃 200ms，再突然补上"。
- */
-.gs-anim.gs-pop-in {
-  animation: pop-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+/* Fade both surfaces together while keeping the mask, rim and material aligned. */
+.gs-anchor > .gs-anim:is(.gs-pop-in, .gs-pop-out) {
+  position: relative;
+  z-index: var(--gs-z, auto);
 }
 
+.gs-anim.gs-pop-in,
 .gs-plate.gs-pop-in {
   animation: plate-fade-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
 }
 
-.gs-anim.gs-pop-out {
-  animation: pop-out 0.16s ease-in forwards;
-}
-
+.gs-anim.gs-pop-out,
 .gs-plate.gs-pop-out {
   animation: plate-fade-out 0.16s ease-in forwards;
 }

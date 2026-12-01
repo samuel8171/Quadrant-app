@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { hasDesktopWallpaper } from '../lib/desktopWallpaper'
 import { MOTION_EASE, MOTION_SETTLE_MS } from '../lib/motion'
 
 export type QuadrantViewMode = 'canvas' | 'list'
 
 interface Motion {
-  ghost: HTMLDivElement
-  exit: Animation
+  ghost?: HTMLDivElement
+  exit?: Animation
   enter: Animation
 }
 
@@ -50,9 +51,9 @@ export function useQuadrantViewMode() {
     const motion = active.current
     if (!motion) return false
     active.current = null
-    motion.exit.cancel()
+    motion.exit?.cancel()
     motion.enter.cancel()
-    motion.ghost.remove()
+    motion.ghost?.remove()
     return true
   }, [])
 
@@ -73,23 +74,27 @@ export function useQuadrantViewMode() {
     }
 
     // Keep the real pane in its final geometry and available for the first press.
-    const ghost = snapshot(root, outgoing)
+    const wallpaper = hasDesktopWallpaper()
+    const ghost = wallpaper ? undefined : snapshot(root, outgoing)
     flushSync(() => setViewMode(mode))
     const incoming = pane(root, mode)
     if (!incoming) {
-      ghost.remove()
+      ghost?.remove()
       return
     }
-    const exit = ghost.animate([
+    const exit = ghost?.animate([
       { opacity: 1, transform: 'translateX(0)' },
       { opacity: 0, transform: `translateX(${mode === 'list' ? -6 : 6}px)` }
     ], { duration: 110, easing: MOTION_EASE, fill: 'forwards' })
-    const enter = incoming.animate([{ opacity: .24 }, { opacity: 1 }], {
+    const enterFrames = wallpaper
+      ? [{ left: mode === 'list' ? '12px' : '-12px' }, { left: '0px' }]
+      : [{ opacity: .24 }, { opacity: 1 }]
+    const enter = incoming.animate(enterFrames, {
       duration: MOTION_SETTLE_MS, easing: MOTION_EASE
     })
     const motion = { ghost, exit, enter }
     active.current = motion
-    void exit.finished.catch(() => {})
+    void exit?.finished.catch(() => {})
     void enter.finished.then(() => {
       if (active.current === motion) stopViewMotion()
     }, () => {})

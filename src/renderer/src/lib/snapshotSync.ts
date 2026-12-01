@@ -274,9 +274,9 @@ export function createSnapshotSync(ports: SnapshotPorts) {
       await initialized
       await onCloud(() => reconcile())
     },
-    flush(): void {
+    flush(): Promise<void> {
       flushPendingSave()
-      void flush().catch(() => undefined)
+      return flush()
     },
     async inspectCloud(): Promise<CloudSnapshot> {
       if (!cloud || recovery) throw new Error('当前无法操作云端快照')

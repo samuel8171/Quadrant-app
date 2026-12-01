@@ -531,7 +531,7 @@ function OverflowMenu({
   items: OverflowItem[]
   onClose: () => void
 }): JSX.Element {
-  const { closing, close } = useClosing(onClose, 140)
+  const { closing, close } = useClosing(onClose)
 
   useEffect(() => {
     const onDown = (e: PointerEvent): void => {

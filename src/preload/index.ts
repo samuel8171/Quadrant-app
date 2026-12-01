@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AppData, QuadrantApi, SyncMeta } from '../shared/types'
+import type { WindowControlsApi } from '../shared/windowControls'
 
 const api: QuadrantApi = {
   loadSnapshot: () => ipcRenderer.invoke('data:snapshot'),
@@ -26,3 +27,16 @@ const photos = {
 
 contextBridge.exposeInMainWorld('quadrantApi', api)
 contextBridge.exposeInMainWorld('quadrantPhotos', photos)
+
+if (process.platform === 'win32') {
+  const windowControls: WindowControlsApi = {
+    run: (control) => ipcRenderer.send('window:control', control),
+    isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+    onMaximizedChange: (listener) => {
+      const onState = (_event: IpcRendererEvent, maximized: boolean): void => listener(maximized)
+      ipcRenderer.on('window:maximized', onState)
+      return () => ipcRenderer.removeListener('window:maximized', onState)
+    }
+  }
+  contextBridge.exposeInMainWorld('quadrantWindow', windowControls)
+}

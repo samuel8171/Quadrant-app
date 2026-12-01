@@ -26,8 +26,9 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    padding-block: 6px;
-    background: var(--bg);
+    padding: 8px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
   }
 }
 

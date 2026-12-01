@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef } from 'react'
+import { useClosing } from '../hooks/useClosing'
 import GlassModal from './glass/GlassModal'
 
 interface Props {
@@ -7,12 +8,13 @@ interface Props {
 }
 
 export default function LeaveConfirmDialog({ onResolve, onCancel }: Props): JSX.Element {
-  const [closing, setClosing] = useState(false)
+  const action = useRef(onCancel)
+  const { closing, close } = useClosing(() => action.current())
 
   const finish = (fn: () => void): void => {
     if (closing) return
-    setClosing(true)
-    window.setTimeout(fn, 160)
+    action.current = fn
+    close()
   }
 
   return (

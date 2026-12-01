@@ -55,7 +55,8 @@ export default function WeeklyPage(): JSX.Element {
 
   const closeDay = (): void => {
     setBackfill(null)
-    setClosing(true)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finishClose()
+    else setClosing(true)
   }
 
   const finishClose = (): void => {
@@ -106,7 +107,8 @@ export default function WeeklyPage(): JSX.Element {
         className={closing ? 'day-close' : 'day-open'}
         slideClass={daySlide ? `day-slide-${daySlide}` : undefined}
         onAnimationEnd={(e) => {
-          if (closing && e.animationName === 'day-close') finishClose()
+          if (closing && e.target === e.currentTarget &&
+            (e.animationName === 'day-close' || e.animationName === 'wallpaper-page-exit')) finishClose()
         }}
       />
     ) : (

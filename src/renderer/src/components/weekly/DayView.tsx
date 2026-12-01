@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { MoneyConfig, WeekEvent } from '../../../../shared/types'
 import { costOfEntry, nightMinutesOf } from '../../../../shared/money'
@@ -29,6 +30,7 @@ import {
 import { shouldCreateOnCanvasClick } from '../../lib/weeklyMobileLayout'
 import { PRESET_DRAG_MIME, carriesPresetDrag, endPresetDrag, getDraggingPresetId } from '../../lib/presetDrag'
 import { useCanvasGestures } from '../../hooks/useCanvasGestures'
+import { useClosing } from '../../hooks/useClosing'
 import { useEventBlockScroll } from '../../hooks/useEventBlockScroll'
 import { MOTION_EASE, MOTION_SETTLE_MS } from '../../lib/motion'
 
@@ -121,7 +123,9 @@ export default function DayView({
   const canvasRef = useRef<HTMLDivElement>(null)
   const [form, setForm] = useState<WeeklyFormState | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const [menuClosing, setMenuClosing] = useState(false)
+  const { closing: menuClosing, close: closeMenu } = useClosing(() => {
+    setMenu((current) => current === menu ? null : current)
+  })
   const [drag, setDrag] = useState<DragState | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const settleRef = useRef<{ id: string; top: number } | null>(null)
@@ -169,19 +173,11 @@ export default function DayView({
     return () => window.clearInterval(timer)
   }, [])
 
-  const closeMenu = useCallback(() => {
-    setMenuClosing(true)
-    window.setTimeout(() => {
-      setMenu(null)
-      setMenuClosing(false)
-    }, 140)
-  }, [])
-
   useEffect(() => {
     if (!menu) return
     const onDown = (e: PointerEvent): void => {
       const target = e.target as Element | null
-      if (target && target.closest('.day-menu')) return
+      if (e.button !== 0 || target?.closest('.day-menu')) return
       closeMenu()
     }
     window.addEventListener('pointerdown', onDown)
@@ -572,7 +568,7 @@ export default function DayView({
         />
       </div>
       {form && <EventFormDialog form={form} onClose={() => setForm(null)} />}
-      {menu && (
+      {menu && createPortal(
         /*
          * 菜单项走数组而不是两块 JSX：玻璃体的中心点按「行数」算，
          * 硬写行数就会在将来加一项时静默错位。让行数由数据推出。
@@ -599,7 +595,8 @@ export default function DayView({
               {label}
             </button>
           ))}
-        </GlassSurface>
+        </GlassSurface>,
+        document.body
       )}
       {deleteTarget && (
         <ConfirmDialog

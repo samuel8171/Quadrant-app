@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import path from 'node:path'
 import type { AppData, ReviewExport, SyncMeta } from '../shared/types'
 import { flushPendingWrites, loadData, loadSnapshot, saveData } from './dataStore'
@@ -8,6 +8,12 @@ import { deletePhoto, loadPhoto, savePhoto } from './photoStore'
 
 /** 退出前等待最后一批写入的上限；超过则直接退出，不能卡住用户关窗口。 */
 const QUIT_FLUSH_TIMEOUT_MS = 3000
+const customTitleBar = process.platform === 'win32'
+
+function windowForControls(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null {
+  if (event.senderFrame?.parent !== null) return null
+  return BrowserWindow.fromWebContents(event.sender)
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -16,6 +22,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     title: '象限',
+    frame: !customTitleBar,
     backgroundColor: '#0F1115',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -23,6 +30,15 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+
+  if (customTitleBar) {
+    const reportWindowState = (): void => {
+      win.webContents.send('window:maximized', win.isMaximized())
+    }
+    win.on('maximize', reportWindowState)
+    win.on('unmaximize', reportWindowState)
+    win.on('restore', reportWindowState)
+  }
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -33,6 +49,26 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
+  if (customTitleBar) {
+    ipcMain.handle('window:is-maximized', (event) => windowForControls(event)?.isMaximized() ?? false)
+    ipcMain.on('window:control', (event, control: unknown) => {
+      const window = windowForControls(event)
+      if (!window) return
+
+      switch (control) {
+        case 'minimize':
+          window.minimize()
+          break
+        case 'toggle-maximize':
+          if (window.isMaximized()) window.unmaximize()
+          else window.maximize()
+          break
+        case 'close':
+          window.close()
+          break
+      }
+    })
+  }
   ipcMain.handle('data:snapshot', () => loadSnapshot())
   ipcMain.handle('data:load', () => loadData())
   ipcMain.handle('data:save', (_event, data: AppData) => saveData(data))

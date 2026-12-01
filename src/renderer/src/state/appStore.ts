@@ -201,7 +201,7 @@ interface AppState {
   deleteWeekEvent: (id: string) => void
   moveWeekEvent: (id: string, startMin: number) => void
   setWeekCounterOffset: (offset: number) => void
-  saveNow: () => void
+  saveNow: () => Promise<void>
   reviewDraft: ReviewDraft
   reviewEdit: ReviewDraft
   pendingPage: Page | null

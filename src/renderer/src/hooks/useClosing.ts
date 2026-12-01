@@ -14,13 +14,18 @@ export function useClosing(onClose: () => void, duration = 160): {
   }, [])
 
   const close = useCallback(() => {
-    if (closing) return
+    if (timerRef.current !== null) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onClose()
+      return
+    }
     setClosing(true)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      setClosing(false)
       onClose()
     }, duration)
-  }, [closing, duration, onClose])
+  }, [duration, onClose])
 
   return { closing, close }
 }

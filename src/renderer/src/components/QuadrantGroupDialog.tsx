@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
 import { X } from 'lucide-react'
 import type { EventGroup, Quadrant, QuadrantEvent } from '../../../shared/types'
+import { useClosing } from '../hooks/useClosing'
 import { MOTION_EASE, MOTION_MS } from '../lib/motion'
 import { QUADRANT_META } from '../lib/quadrantMath'
 import GlassModal from './glass/GlassModal'
@@ -23,10 +24,11 @@ export function QuadrantDialog({
 }): JSX.Element {
   const panel = useRef<HTMLElement>(null)
   const titleId = useId()
+  const { closing, close } = useClosing(onClose)
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
 
   return (
-    <GlassModal className="quadrant-group-glass" onMaskClick={onClose} contentWidth={`min(${width}px, calc(100vw - 28px))`} padding="20px">
+    <GlassModal closing={closing} className="quadrant-group-glass" onMaskClick={close} contentWidth={`min(${width}px, calc(100vw - 28px))`} padding="20px">
       <section
         ref={panel}
         className="quadrant-dialog"
@@ -38,7 +40,7 @@ export function QuadrantDialog({
           if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
             e.preventDefault()
             e.stopPropagation()
-            onClose()
+            close()
             return
           }
           if (e.key !== 'Tab') return
@@ -58,7 +60,7 @@ export function QuadrantDialog({
       >
         <header>
           <h2 id={titleId}>{title}</h2>
-          <button className="quadrant-dialog-close" type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+          <button className="quadrant-dialog-close" type="button" onClick={close} aria-label="关闭"><X size={18} /></button>
         </header>
         {children}
       </section>

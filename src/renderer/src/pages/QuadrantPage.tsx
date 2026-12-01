@@ -453,26 +453,6 @@ export default function QuadrantPage(): JSX.Element {
     return () => window.clearInterval(timer)
   }, [])
 
-  // 左键点击菜单外任意位置时收起右键菜单。
-  useEffect(() => {
-    if (!menu) return
-    const onDown = (e: PointerEvent): void => {
-      const target = e.target as Element | null
-      /*
-       * 判据是玻璃的**定位层** `.gs-layer--menu`，不再是 `.context-menu`。
-       * 菜单玻璃化后 `.context-menu` 这个类已经不存在了——继续用它会让
-       * 这条守卫恒不命中，于是**在菜单项上按下指针也会立刻收起菜单**，
-       * 而 click 要等 pointerup 才派发，等反应过来元素已经卸载，
-       * 整个菜单变成了"看得见、点不动"。
-       * closest 沿祖先链上溯，落在定位层即可命中。
-       */
-      if (target && target.closest('.gs-layer--menu')) return
-      setMenu(null)
-    }
-    window.addEventListener('pointerdown', onDown)
-    return () => window.removeEventListener('pointerdown', onDown)
-  }, [menu])
-
   const clearGroupTarget = useCallback((): void => {
     if (groupHoverTimerRef.current !== null) window.clearTimeout(groupHoverTimerRef.current)
     groupHoverTimerRef.current = null
@@ -876,7 +856,6 @@ export default function QuadrantPage(): JSX.Element {
       }
       if (!isDouble) {
         setSelectedId(null)
-        setMenu(null)
         return
       }
       openInlineCreate(ctx.current.x, ctx.current.y)
@@ -1632,6 +1611,7 @@ export default function QuadrantPage(): JSX.Element {
       )}
       {menu && (
         <ContextMenu
+          key={`${menu.x}:${menu.y}:${menu.eventId ?? ''}`}
           menu={menu}
           canPaste={hasClipboardEvent()}
           canAddPhoto={canAddPhotoTo(menu.eventId)}
@@ -1655,10 +1635,10 @@ export default function QuadrantPage(): JSX.Element {
             if (action === 'delete') {
               setDeletePendingId(menu.eventId!)
             }
-            if (action === 'save') saveNow()
+            if (action === 'save') void saveNow().catch(() => undefined)
             if (action === 'detail') setDetailId(menu.eventId!)
           }}
-          onClose={() => setMenu(null)}
+          onClose={() => setMenu((current) => current === menu ? null : current)}
         />
       )}
       {detailEvent && (

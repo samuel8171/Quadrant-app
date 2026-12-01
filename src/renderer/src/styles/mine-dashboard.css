@@ -47,35 +47,18 @@
   min-width: 0;
   color: var(--text);
   background: color-mix(in srgb, var(--card) 28%, transparent);
-  border: 1px solid var(--mine-border);
-  border-top-color: color-mix(in srgb, var(--border) 84%, var(--accent));
+  border: 0;
   border-radius: var(--mine-card-radius);
-  box-shadow: 0 10px 28px rgb(0 0 0 / .16);
 }
 
 .mine-page :is(.money-widget, .mine-utility-card) > :not(.mine-card-glass) { position: relative; }
 
 .mine-card-glass {
-  --mine-glass-sheen: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 66%);
-  --gs-tint: var(--mine-glass-sheen), color-mix(in srgb, var(--panel) 46%, transparent);
-  --gs-tint-opaque: var(--mine-glass-sheen), color-mix(in srgb, var(--panel) 66%, transparent);
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  overflow: clip;
+  pointer-events: none;
 }
-
-.mine-page .mine-card-glass,
-.mine-page .mine-card-glass * { pointer-events: none; }
-
-/* The library measures its rim on window resize. Use the current panel geometry for the static cards. */
-.mine-card-glass .gs-anim > span {
-  width: var(--gs-panel-w) !important;
-  height: var(--gs-panel-h) !important;
-}
-
-.mine-card-glass .gs-panel .glass,
-.mine-card-glass .gs-fallback { box-shadow: none !important; }
 
 .mine-page .money-widget {
   padding: var(--mine-card-padding);
@@ -354,4 +337,46 @@
 
 @media (max-width: 767px) {
   .sidebar .nav-indicator { background: rgba(77,163,255,.08); border-color: transparent; }
+}
+.page-switch--mine:is(.page-switch-up, .page-switch-down) {
+  /* Animate above the dashboard so the wallpaper texture stays viewport-aligned. */
+  position: relative;
+  animation: none;
+}
+
+.page-switch--mine.page-switch-up {
+  --dashboard-entry-offset: 16px;
+  --dashboard-entry-angle: 0deg;
+}
+
+.page-switch--mine.page-switch-down {
+  --dashboard-entry-offset: -16px;
+  --dashboard-entry-angle: 180deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-switch--mine:is(.page-switch-up, .page-switch-down)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(var(--dashboard-entry-angle), rgb(10 14 21 / .44), transparent 75%);
+    animation: dashboard-entry-fade 250ms ease-out;
+    opacity: 0;
+  }
+
+  .page-switch--mine:is(.page-switch-up, .page-switch-down) .mine-page-header h1 {
+    animation: dashboard-entry-title 250ms cubic-bezier(.2, .8, .2, 1);
+  }
+}
+
+@keyframes dashboard-entry-fade {
+  from { opacity: 1; transform: translateY(var(--dashboard-entry-offset)); }
+  to { opacity: 0; transform: translateY(0); }
+}
+
+@keyframes dashboard-entry-title {
+  from { opacity: .4; transform: translateY(var(--dashboard-entry-offset)); }
+  to { opacity: 1; transform: translateY(0); }
 }

@@ -1,0 +1,72 @@
+html[data-desktop-titlebar] {
+  --desktop-titlebar-height: 36px;
+}
+
+.desktop-titlebar {
+  -webkit-app-region: drag;
+  position: relative;
+  z-index: 1300;
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  height: var(--desktop-titlebar-height);
+  background: color-mix(in srgb, var(--bg) 45%, var(--panel));
+  color: var(--text);
+  user-select: none;
+}
+
+.desktop-titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.desktop-titlebar .brand-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.desktop-window-actions {
+  -webkit-app-region: no-drag;
+  display: flex;
+}
+
+.desktop-window-actions button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.desktop-window-actions button:hover {
+  background: rgb(255 255 255 / .09);
+}
+
+.desktop-window-actions button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.desktop-window-actions .desktop-window-close:hover {
+  background: #c42b37;
+  color: #fff;
+}
+
+html[data-desktop-titlebar] .app {
+  height: calc(var(--app-height) - var(--desktop-titlebar-height));
+}
+
+html[data-desktop-titlebar] .gs-viewport {
+  top: var(--desktop-titlebar-height);
+  height: calc(max(100%, var(--app-height, 0px)) - var(--desktop-titlebar-height));
+}
+
+html[data-desktop-titlebar] .gs-dialog-body {
+  max-height: calc(min(100svh, var(--app-height, 100dvh)) - 96px - var(--desktop-titlebar-height));
+}

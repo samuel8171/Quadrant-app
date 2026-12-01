@@ -221,11 +221,7 @@ export default function GlassSurface({
    * 严格对齐，错开就会露出"面板外面多一圈底"。
    * 库在 Chromium 档才渲染 `.glass`，降级档没有它，故退回根节点。
    *
-   * **只能用 ResizeObserver 的 borderBoxSize，不能用 getBoundingClientRect()**：
-   * 后者把祖先的 transform 算进去，而入场动画正跑在 `.gs-anim` 上 ——
-   * 动画期间量到的是 scale(0.94) 之后的盒子（实测正好小 6.25%），
-   * 动画一结束尺寸就不再更新，材质板会永久比玻璃小一圈。
-   * ResizeObserver 报的是**布局**尺寸，与 transform 无关，没有这个问题。
+   * 首次在绘制前测量，后续由 ResizeObserver 随布局更新材质板和遮罩。
    *
    * 量到 0 就不更新：display:none 的层（桌面端的 dock）会被报到 0×0，
    * 若照单全收，材质板会被钉死成零尺寸。
@@ -238,16 +234,19 @@ export default function GlassSurface({
       host.querySelector<HTMLElement>('.gs-panel, .gs-fallback')
     if (!face) return
 
+    const measure = (width: number, height: number): void => {
+      const w = Math.round(width)
+      const h = Math.round(height)
+      if (!w || !h) return
+      setBox((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }))
+    }
+    measure(face.offsetWidth, face.offsetHeight)
+
     const ro = new ResizeObserver((entries) => {
       const bb = entries[0]?.borderBoxSize
       const first = Array.isArray(bb) ? bb[0] : bb
-      // borderBoxSize 缺失时退回 offsetWidth/Height（同样是布局尺寸）
-      const w = Math.round(first ? first.inlineSize : face.offsetWidth)
-      const h = Math.round(first ? first.blockSize : face.offsetHeight)
-      if (!w || !h) return
-      setBox((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }))
+      measure(first?.inlineSize ?? face.offsetWidth, first?.blockSize ?? face.offsetHeight)
     })
-    // observe() 本身就会投递一次初始尺寸，不需要再手工量一遍
     ro.observe(face)
     return () => ro.disconnect()
   }, [engine, laid])
@@ -272,62 +271,6 @@ export default function GlassSurface({
     }
     setFilterId(hostRef.current?.querySelector('svg filter')?.id ?? null)
   }, [engine, laid, mode, displacementScale, aberrationIntensity])
-
-  /*
-   * 让库重新量一次自己的尺寸 —— 修「稳定后描边比玻璃体小一圈」（2026-09-24）。
-   *
-   * 库只在两个时刻 `getBoundingClientRect()` 量自己、写进内部的 `glassSize`：
-   * ① 挂载；② window resize。而挂载那一刻，入场动画正跑在 `.gs-anim` 上，
-   * 它带着 `scale(0.94)`；`getBoundingClientRect()` 是**把祖先 transform 算进去**的，
-   * 于是 glassSize 被永久乘上 0.94。实测（`scripts/desktop-glass-cdp.mjs`）：
-   * 弹窗玻璃体宽 468px，库内部记成 439.92px，比值精确等于 **0.9400**。
-   *
-   * 库那 6 层装饰（2 层底色 + 4 层镜面边）全部按 glassSize 定尺寸，所以稳定后
-   * **镜面边缩在玻璃体里侧约 14px**；而入场动画期间材质板也停在 0.94，
-   * 两者恰好重合 —— 这就是「折射/描边只在播放动画时看着对，一稳定就不对」的来源。
-   *
-   * 修法：动画一结束就替它触发一次 resize。`window` 上的 resize 监听是库自己
-   * 注册的重测入口（公开契约，不是私有 API），我们只负责提供那个事件。
-   *
-   * 这里**故意不加"别的实例正在动画就先别发"的守卫**。那个守卫看起来更小心，
-   * 实际更脆：模型是"谁结束谁发"，而每个带 in 动画的实例都会在自己结束时发一次。
-   * 于是即便某次发的时机不巧、把另一个正在动画的实例量成了 0.94 倍，
-   * 那个实例结束时会再发一次、把自己纠正回来 —— 结果自愈。
-   * 加了守卫反而要判断"这个 running 的是不是我自己"，一旦判错就是静默失效。
-   *
-   * 顺序上也有个前提：库的重测 effect 在子组件里，React 先跑子再跑父，
-   * 所以上面 `laid` 那条闸门与这里互不干扰。
-   */
-  useLayoutEffect(() => {
-    if (anim !== 'in' || !laid) return
-    /*
-     * ⭐ 只有 Chromium 档需要这一下（2026-09-27 第十六轮补的条件）。
-     *
-     * 派发 `window.resize` 的唯一目的是纠正**库**内部那份被 scale(0.94) 污染的
-     * `glassSize`（见上）。降级档根本不渲染库、没有 glassSize 要纠正，
-     * 于是这一发 `resize` 的全部作用只剩下：让全应用每一个 resize 监听在
-     * "玻璃刚落地"这一帧集中跑一遍 —— 其中 `useMenuRowHeight` 要读计算样式、
-     * 本组件的 `laid` 要 `getClientRects()`，两者都会**强制整页布局**；
-     * 手机档还有 `PresetPanel` / `ReviewPage` 的处理器。它们恰好落在入场动画
-     * 结束的那一瞬间，是"浮层出现时卡一下"最可疑的来源。
-     *
-     * 判定用 `engine` 而不是"库里有没有 svg"：引擎分流是这里唯一的真源
-     * （`.gs-layer[data-glass-engine]` 与它同源），不会随渲染时机漂移。
-     */
-    if (engine !== 'chromium') return
-
-    // 显式取 HTMLElement：`Element` 的事件表里没有 `animationend`
-    const el = hostRef.current?.querySelector<HTMLElement>('.gs-anim')
-    if (!el) return
-
-    const onAnimationEnd = (e: AnimationEvent): void => {
-      if (e.animationName !== 'pop-in') return
-      window.dispatchEvent(new Event('resize'))
-    }
-
-    el.addEventListener('animationend', onAnimationEnd)
-    return () => el.removeEventListener('animationend', onAnimationEnd)
-  }, [anim, laid, engine])
 
   /*
    * 玻璃几何（尺寸 + 中心）定义在**定位层**上，不是材质板自己身上。
@@ -444,16 +387,6 @@ export default function GlassSurface({
           className={`gs-plate${filterId ? ' gs-refract' : ''}${animClass}`}
           style={plateStyle}
         />
-        {/*
-         * 动画包装层：0×0 的静态盒，正好落在锚点原点上。
-         *
-         * 为什么动画不能挂在锚点上：动画期间锚点带 transform，而它是材质板唯一的
-         * 祖先 —— 材质板的 backdrop 会被抽干，弹窗会"先没有玻璃 200ms，再突然补上"。
-         * 挂在这一层就只影响面板与库的装饰元素，动不到材质。
-         * 它必须是静态盒：库的面板靠绝对定位 + 自身 translate(-50%,-50%) 居中，
-         * 包含块一旦从锚点换成它，就必须保证自己也是 0×0 且无偏移（它确实是），
-         * 这样动画前后原点不变，面板不会跳。
-         */}
         <div className={`gs-anim${animClass}`}>{panel}</div>
       </div>
     </div>
