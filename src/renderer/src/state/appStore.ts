@@ -14,9 +14,25 @@ import type {
 } from '../../../shared/types'
 import { defaultData } from '../../../shared/defaults'
 import { addDays, dateKey, parseDateKey } from '../../../shared/dateKey'
+import { validTimetable, type Timetable } from '../../../shared/timetable'
+import {
+  cancelCommitment,
+  commitmentDateMatches,
+  commitmentToday,
+  createCommitment,
+  findOpenCommitmentForCard,
+  isFutureCommitmentSlot,
+  recordCommitmentCompletion,
+  rescheduleCommitment,
+  selectCommitmentsForSettlement,
+  type Commitment,
+  type CommitmentScope,
+  type CommitmentSource
+} from '../../../shared/commitments'
 import {
   DEFAULT_MONEY_CONFIG,
   abandonExpiredDays,
+  canBillCommitmentOnDate,
   costOfEntry,
   dayLimitOf,
   ensureLedgerDays,
@@ -53,6 +69,7 @@ import {
 import { isCloudChangedElsewhere, readSyncMeta } from '../lib/syncMeta'
 
 export type Page = 'goals' | 'quadrant' | 'weekly' | 'review' | 'mine'
+export type PlannerTarget = { kind: 'courses' | 'day' | 'commitments' | 'settlement'; date: string; scope?: 'day' | 'week' }
 
 function withQuadrantLayout(current: AppData, events: QuadrantEvent[], eventGroups = current.eventGroups): AppData {
   const base = current.canvasBounds ?? DEFAULT_WORLD_BOUNDS
@@ -126,6 +143,15 @@ export interface CloudInspect {
   hasWarning: boolean
 }
 
+interface CommitmentWindowFields {
+  scope: CommitmentScope
+  date: string
+  durationMin?: number
+}
+
+type CommitmentSlot = Pick<WeekEvent, 'date' | 'startMin' | 'endMin'>
+type CompletionBilling = { actualMin: number; nowMin: number }
+
 interface AppState {
   data: AppData
   page: Page
@@ -141,6 +167,9 @@ interface AppState {
   /** 前台恢复 / 网络恢复时对账一次。 */
   syncOnResume: () => Promise<void>
   setPage: (page: Page) => void
+  quadrantCardToOpen: string | null
+  openQuadrantCard: (id: string) => void
+  clearQuadrantCardToOpen: () => void
   openGoal: (id: string) => void
   closeGoal: () => void
   addGoal: (type: 'long' | 'short', title: string) => void
@@ -158,7 +187,7 @@ interface AppState {
   deleteSubtask: (goalId: string, subtaskId: string) => void
   addEvent: (text: string, quadrant: Quadrant, worldX: number, worldY: number, view: ViewState) => void
   updateEvent: (id: string, patch: Partial<QuadrantEvent>, view: ViewState) => void
-  deleteEvent: (id: string) => void
+  deleteEvent: (id: string, cancelBinding?: boolean) => void
   moveEvent: (id: string, worldX: number, worldY: number, view: ViewState) => void
   moveEventToQuadrant: (id: string, quadrant: Quadrant) => void
   createEventGroupWithEvents: (fields: Omit<EventGroup, 'id'>, eventIds: string[], moveEventId?: string, quadrant?: Quadrant) => string
@@ -201,6 +230,12 @@ interface AppState {
   deleteWeekEvent: (id: string) => void
   moveWeekEvent: (id: string, startMin: number) => void
   setWeekCounterOffset: (offset: number) => void
+  setTimetable: (timetable: Timetable) => boolean
+  bindCommitment: (cardId: string, fields: CommitmentWindowFields & { timeZone: string }) => string | null
+  changeCommitmentWindow: (id: string, fields: CommitmentWindowFields) => boolean
+  scheduleCommitment: (id: string, slot: CommitmentSlot) => boolean
+  cancelCommitment: (id: string) => boolean
+  completeCommitment: (id: string, actualDate: string, source: CommitmentSource, billing?: CompletionBilling) => boolean
   saveNow: () => Promise<void>
   reviewDraft: ReviewDraft
   reviewEdit: ReviewDraft
@@ -209,6 +244,9 @@ interface AppState {
   saveReviewDraft: () => void
   discardReviewDraft: () => void
   requestPage: (page: Page) => void
+  plannerTarget: PlannerTarget | null
+  openPlannerTarget: (target: PlannerTarget) => void
+  clearPlannerTarget: () => void
   resolveLeave: (action: 'save' | 'discard' | 'cancel') => void
   setMoneyEnabled: (enabled: boolean) => void
   rolloverMoneyWeek: () => void
@@ -250,7 +288,7 @@ interface AppState {
     answer: { billable: boolean; actualMin: number },
     nowMin: number,
     date: string
-  ) => void
+  ) => boolean
   /** 深夜补记：回写 `previousDate` 这一份**已结算**快照（全库唯一例外，见实现处注释）。 */
   confirmNight: (previousDate: string, answer: { worked: boolean; endMin?: number }) => void
 }
@@ -261,7 +299,55 @@ export function hasClipboardEvent(): boolean {
   return clipboard !== null
 }
 
-export type WeekSyncResult = { ok: true } | { ok: false; reason: 'quadrant-full' }
+export type WeekSyncResult = { ok: true } | { ok: false; reason: 'quadrant-full' | 'commitment-schedule' }
+
+function validCommitmentSlot(commitment: Commitment, slot: CommitmentSlot, now: Date): boolean {
+  return !commitment.completion && !commitment.canceledAt &&
+    commitmentDateMatches(commitment, slot.date) &&
+    Number.isSafeInteger(slot.startMin) && Number.isSafeInteger(slot.endMin) &&
+    slot.startMin >= weekRules.DAY_START_MIN && slot.endMin <= weekRules.DAY_END_MIN &&
+    slot.endMin - slot.startMin >= weekRules.MIN_DURATION_MIN &&
+    weekRules.validateEventTimes(slot.startMin, slot.endMin) === null &&
+    isFutureCommitmentSlot(commitment.timeZone, slot, now)
+}
+
+function writeCommitment(data: AppData, commitment: Commitment, weekEvents = data.weekEvents): AppData {
+  const commitments = data.commitments ?? []
+  const exists = commitments.some((item) => item.id === commitment.id)
+  return {
+    ...data, version: 3, weekEvents,
+    commitments: exists
+      ? commitments.map((item) => item.id === commitment.id ? commitment : item)
+      : [...commitments, commitment]
+  }
+}
+
+function preservePastSchedule(events: WeekEvent[], commitment: Commitment, now: Date): WeekEvent[] {
+  return events.filter((event) => event.commitmentId !== commitment.id ||
+    !isFutureCommitmentSlot(commitment.timeZone, event, now))
+}
+
+function withQuadrantBilling(
+  data: AppData, event: Pick<QuadrantEvent, 'id' | 'text' | 'quadrant'>, date: string,
+  billing: CompletionBilling, commitmentId?: string
+): AppData {
+  const money = data.money
+  if (money?.enabled !== true || !Number.isSafeInteger(billing.actualMin) || billing.actualMin < 0 ||
+      !Number.isFinite(billing.nowMin)) return data
+  const existing = money.days.find((day) => day.date === date)
+  if (existing?.settledAt != null || isEventBilledOn(money.days, date, event.id)) return data
+  if (commitmentId && money.days.some((day) => day.entries.some((entry) => entry.commitmentId === commitmentId))) return data
+
+  const entry = quadrantEntryOf({ id: crypto.randomUUID(), event, ...billing }, money.config)
+  if (commitmentId) entry.commitmentId = commitmentId
+  const day: LedgerDay = existing
+    ? { ...existing, entries: [...existing.entries, entry] }
+    : {
+        date, settledAt: null, entries: [entry], videoMin: 0, gameMin: 0, latePhone: false,
+        dayLimit: 0, spentTC: 0, overdraft: 0, deltaLT: 0, nightPending: true, isRestDay: false
+      }
+  return { ...data, money: { ...money, days: upsertLedgerDay(money.days, day) } }
+}
 
 function maintainLedger(): void {
   const state = useAppStore.getState()
@@ -409,6 +495,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   reviewDraft: { completion: 0, quality: 0, stress: 0, text: '' },
   reviewEdit: { completion: 0, quality: 0, stress: 0, text: '' },
   pendingPage: null,
+  plannerTarget: null,
+  openPlannerTarget: (target) => {
+    set({ plannerTarget: target })
+    get().requestPage('weekly')
+  },
+  clearPlannerTarget: () => set({ plannerTarget: null }),
 
   init: () => snapshotSync.init(),
 
@@ -461,6 +553,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncOnResume: () => snapshotSync.resume(),
 
   setPage: (page) => set({ page }),
+  quadrantCardToOpen: null,
+  openQuadrantCard: (id) => set({ page: 'quadrant', quadrantCardToOpen: id }),
+  clearQuadrantCardToOpen: () => set({ quadrantCardToOpen: null }),
   setReviewEdit: (patch) => set((s) => ({ reviewEdit: { ...s.reviewEdit, ...patch } })),
   saveReviewDraft: () => set((s) => ({ reviewDraft: s.reviewEdit })),
   discardReviewDraft: () => set((s) => ({ reviewEdit: s.reviewDraft })),
@@ -479,6 +574,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (action === 'save') set({ reviewDraft: s.reviewEdit })
     if (action === 'discard') set({ reviewEdit: s.reviewDraft })
     if (action !== 'cancel') set({ page: target })
+    else if (target === 'weekly') set({ plannerTarget: null })
     set({ pendingPage: null })
   },
   openGoal: (id) => set({ activeGoalId: id }),
@@ -622,10 +718,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ data })
   },
 
-  deleteEvent: (id) => {
+  deleteEvent: (id, cancelBinding) => {
     const current = get().data
     const events = eventRules.deleteEventFromList(current.events, id)
-    const data = {
+    let data: AppData = {
       ...current,
       events,
       eventGroups: pruneEmptyEventGroups(events, current.eventGroups),
@@ -635,6 +731,13 @@ export const useAppStore = create<AppState>((set, get) => ({
        * （见 `weekRules.unlinkQuadrantEvent` 的推导）。
        */
       weekEvents: weekRules.unlinkQuadrantEvent(current.weekEvents, id)
+    }
+    if (cancelBinding) {
+      const now = new Date()
+      const binding = findOpenCommitmentForCard(current.commitments ?? [], id)
+      const canceled = binding && cancelCommitment(binding, now.toISOString())
+      if (!canceled) return
+      data = writeCommitment(data, canceled, preservePastSchedule(data.weekEvents, canceled, now))
     }
     saveSoon(data)
     set({ data })
@@ -807,6 +910,109 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ data })
   },
 
+  setTimetable: (timetable) => {
+    const { data, recoveryMode } = get()
+    if (recoveryMode || !validTimetable(timetable)) return false
+    const next: AppData = { ...data, version: 3, timetable }
+    saveSoon(next)
+    set({ data: next })
+    return true
+  },
+
+  bindCommitment: (cardId, fields) => {
+    const { data, recoveryMode } = get()
+    const card = data.events.find((event) => event.id === cardId)
+    if (recoveryMode || !card) return null
+    const now = new Date()
+    const commitment = createCommitment(data.commitments ?? [], {
+      ...fields, id: crypto.randomUUID(), quadrantEventId: card.id,
+      title: card.text, quadrant: card.quadrant, createdAt: now.toISOString()
+    })
+    if (!commitment) return null
+    const linked = data.weekEvents.filter((event) => event.quadrantEventId === cardId)
+    if (linked.length > 1 || (linked[0] && !validCommitmentSlot(commitment, linked[0], now))) return null
+    const weekEvents = linked[0] ? data.weekEvents.map((event) => event.id === linked[0].id
+      ? { ...event, showInQuadrant: false, quadrantEventId: undefined, commitmentId: commitment.id }
+      : event) : data.weekEvents
+    const next = writeCommitment(data, commitment, weekEvents)
+    saveSoon(next)
+    set({ data: next })
+    return commitment.id
+  },
+
+  changeCommitmentWindow: (id, fields) => {
+    const { data, recoveryMode } = get()
+    const commitment = data.commitments?.find((item) => item.id === id)
+    if (recoveryMode || !commitment) return false
+    const now = new Date()
+    const updated = rescheduleCommitment(commitment, { ...fields, recordedAt: now.toISOString() })
+    if (!updated) return false
+    const weekEvents = data.weekEvents.filter((event) =>
+      event.commitmentId !== id || commitmentDateMatches(updated, event.date))
+    const next = writeCommitment(data, updated, weekEvents)
+    saveSoon(next)
+    set({ data: next })
+    return true
+  },
+
+  scheduleCommitment: (id, slot) => {
+    const { data, recoveryMode } = get()
+    const commitment = data.commitments?.find((item) => item.id === id)
+    const now = new Date()
+    if (recoveryMode || !commitment || !validCommitmentSlot(commitment, slot, now)) return false
+    const { date, startMin, endMin } = slot
+    const existing = data.weekEvents.find((event) => event.commitmentId === id)
+    const event: WeekEvent = existing ? { ...existing, date, startMin, endMin } : {
+      date, startMin, endMin, id: crypto.randomUUID(), commitmentId: id, title: commitment.title, quadrant: commitment.quadrant,
+      color: '#8AB4F8', remark: '', showInQuadrant: false, createdAt: now.toISOString()
+    }
+    const weekEvents = existing
+      ? data.weekEvents.map((item) => item.id === existing.id ? event : item)
+      : [...data.weekEvents, event]
+    const next = { ...data, weekEvents }
+    saveSoon(next)
+    set({ data: next })
+    return true
+  },
+
+  cancelCommitment: (id) => {
+    const { data, recoveryMode } = get()
+    const commitment = data.commitments?.find((item) => item.id === id)
+    if (recoveryMode || !commitment) return false
+    const now = new Date()
+    const canceled = cancelCommitment(commitment, now.toISOString())
+    if (!canceled) return false
+    const next = writeCommitment(data, canceled, preservePastSchedule(data.weekEvents, canceled, now))
+    saveSoon(next)
+    set({ data: next })
+    return true
+  },
+
+  completeCommitment: (id, actualDate, source, billing) => {
+    const { data, recoveryMode } = get()
+    const commitment = data.commitments?.find((item) => item.id === id)
+    if (recoveryMode || !commitment) return false
+    const now = new Date()
+    const completed = recordCommitmentCompletion(commitment, { actualDate, source, recordedAt: now.toISOString() })
+    if (!completed) return false
+    // Recording an older expired commitment must not close a newer booking for the same card.
+    const newerBinding = data.commitments?.some((item) => item.quadrantEventId === commitment.quadrantEventId &&
+      item.createdAt > commitment.createdAt && !item.canceledAt)
+    const card = newerBinding ? undefined : data.events.find((event) => event.id === commitment.quadrantEventId)
+    const events = card ? eventRules.deleteEventFromList(data.events, card.id) : data.events
+    const past = preservePastSchedule(data.weekEvents, completed, now)
+    const weekEvents = card ? weekRules.unlinkQuadrantEvent(past, card.id) : past
+    let next = writeCommitment({ ...data, events, eventGroups: pruneEmptyEventGroups(events, data.eventGroups) },
+      completed, weekEvents)
+    if (billing && canBillCommitmentOnDate(data.money, actualDate, commitmentToday(now, commitment.timeZone))) {
+      const sourceEvent = card ?? { id: commitment.quadrantEventId, text: commitment.title, quadrant: commitment.quadrant }
+      next = withQuadrantBilling(next, sourceEvent, actualDate, billing, id)
+    }
+    saveSoon(next)
+    set({ data: next })
+    return true
+  },
+
   addWeekEvent: (fields) => {
     if (!fields.title.trim()) return { ok: true }
     const times = weekRules.clampEventTimes(fields.startMin, fields.endMin)
@@ -848,6 +1054,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextWeekEvents = weekRules.updateWeekEventInList(currentData.weekEvents, id, patch)
     const nextEvent = nextWeekEvents.find((e) => e.id === id)
     if (!nextEvent) return { ok: true }
+    if (nextEvent.commitmentId !== current.commitmentId) return { ok: false, reason: 'commitment-schedule' }
+    if (current.commitmentId) {
+      const commitment = currentData.commitments?.find((item) => item.id === current.commitmentId)
+      const slotChanged = nextEvent.date !== current.date ||
+        nextEvent.startMin !== current.startMin || nextEvent.endMin !== current.endMin
+      if (nextEvent.showInQuadrant || nextEvent.quadrantEventId ||
+          (slotChanged && (!commitment || !validCommitmentSlot(commitment, nextEvent, new Date())))) {
+        return { ok: false, reason: 'commitment-schedule' }
+      }
+    }
     let events = currentData.events
     const show =
       patch.showInQuadrant !== undefined ? patch.showInQuadrant : current.showInQuadrant
@@ -924,6 +1140,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   moveWeekEvent: (id, startMin) => {
+    const current = get().data.weekEvents.find((event) => event.id === id)
+    if (current?.commitmentId) {
+      const moved = weekRules.moveWeekEventInList([current], id, startMin)[0]
+      get().scheduleCommitment(current.commitmentId, moved)
+      return
+    }
     const data = {
       ...get().data,
       weekEvents: weekRules.moveWeekEventInList(get().data.weekEvents, id, startMin)
@@ -1063,7 +1285,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const data = get().data
     const money = data.money
     if (money?.enabled !== true) return
-    if (money.days.find((d) => d.date === date)?.settledAt != null) return
+    const existing = money.days.find((d) => d.date === date)
+    if (existing?.settledAt != null) return
+    const linkedIds = new Set(data.weekEvents.filter((event) => event.commitmentId).map((event) => event.id))
+    const charges = (existing?.entries ?? []).filter((entry) => entry.commitmentId)
+    const settlementEntries = [
+      ...entries.filter((entry) => !entry.commitmentId && (!entry.sourceId || !linkedIds.has(entry.sourceId))),
+      ...charges
+    ]
     /*
      * 关掉「无计划之日以 0 花费结算」这条免费路（spec R2 §4.3 / §9.2）。
      *
@@ -1072,10 +1301,10 @@ export const useAppStore = create<AppState>((set, get) => ({
      * 面板，是因为面板是 UI、可以被任何新的调用点绕过；本动作是所有正向结算的唯一闸门。
      * 判定逻辑住在纯函数里（`isFreeUnplannedSettlement`），面板与本动作读的是同一条规则。
      */
-    if (isFreeUnplannedSettlement(entries, money.config)) return
+    if (isFreeUnplannedSettlement(settlementEntries, money.config) && !selectCommitmentsForSettlement(data, date).length) return
     const settled = settleDay({
       date,
-      entries,
+      entries: settlementEntries,
       previousOverdraft: carriedOverdraft(money, date),
       // 前一日「昨夜 24:00 后有没有刷手机」的答案，由账本现查（没有前一日即 false ⇒ 不扣）。
       previousLatePhone: previousLatePhone(money.days, date),
@@ -1190,59 +1419,24 @@ export const useAppStore = create<AppState>((set, get) => ({
    * 发生；与 `addUnplannedEntry` 一致。
    */
   completeQuadrantEvent: (event, answer, nowMin, date) => {
-    const data = get().data
-    const money = data.money
-    if (money?.enabled !== true) return
-
-    /*
-     * 卡片离场与解除镜像链接是**无条件**的，先算出来。
-     *
-     * 解除链接这一步不能省：周计划里那条事件的 `showInQuadrant` 若仍为 true、
-     * `quadrantEventId` 又指向一个已经不在的卡片，用户下次编辑它时 `updateWeekEvent`
-     * 会重新造一张卡片出来（见 `weekRules.unlinkQuadrantEvent`）。
-     */
+    const { data, recoveryMode } = get()
+    if (recoveryMode) return false
+    const commitment = findOpenCommitmentForCard(data.commitments ?? [], event.id)
+    if (commitment) {
+      return get().completeCommitment(
+        commitment.id, date, 'quadrant', answer.billable ? { actualMin: answer.actualMin, nowMin } : undefined
+      )
+    }
+    if (data.money?.enabled !== true) return false
+    if (!data.events.some((item) => item.id === event.id) &&
+        data.commitments?.some((item) => item.quadrantEventId === event.id && item.completion)) return false
     const events = eventRules.deleteEventFromList(data.events, event.id)
     const weekEvents = weekRules.unlinkQuadrantEvent(data.weekEvents, event.id)
     let next: AppData = { ...data, events, eventGroups: pruneEmptyEventGroups(events, data.eventGroups), weekEvents }
-
-    /*
-     * 记账（可选）。两道闸都只是"不记账"，**不影响上面的删除**：
-     * 已结算的一天不能再追加条目（唯一豁免是 confirmNight）；同一张卡片一天只记一次。
-     */
-    const existing = money.days.find((d) => d.date === date)
-    if (answer.billable && existing?.settledAt == null && !isEventBilledOn(money.days, date, event.id)) {
-      const entry = quadrantEntryOf(
-        {
-          id: crypto.randomUUID(),
-          event: { id: event.id, text: event.text, quadrant: event.quadrant },
-          actualMin: answer.actualMin,
-          nowMin
-        },
-        money.config
-      )
-      const day: LedgerDay = existing
-        ? { ...existing, entries: [...existing.entries, entry] }
-        : {
-            date,
-            settledAt: null,
-            entries: [entry],
-            videoMin: 0,
-            gameMin: 0,
-            // 未结算的记录还没有那一问的答案：它要等这一天的日结才问（spec R2 §6）。
-            latePhone: false,
-            dayLimit: 0,
-            spentTC: 0,
-            overdraft: 0,
-            deltaLT: 0,
-            nightPending: true,
-            // 未结算的记录不可能是休息日：休息日一经申报即结算（见 markRestDay）。
-            isRestDay: false
-          }
-      next = { ...next, money: { ...money, days: upsertLedgerDay(money.days, day) } }
-    }
-
+    if (answer.billable) next = withQuadrantBilling(next, event, date, { actualMin: answer.actualMin, nowMin })
     saveSoon(next)
     set({ data: next })
+    return true
   },
 
   /**

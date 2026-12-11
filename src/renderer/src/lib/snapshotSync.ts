@@ -36,6 +36,7 @@ interface LocalEdit {
 }
 
 const CONFLICT_KEY = 'quadrant-web-data-conflict-snapshot'
+export const OLDER_CLOUD_SNAPSHOT_NOTICE = '云端快照版本较旧，已保留本机的计划表。'
 
 function conflictStorage() {
   return (globalThis as {
@@ -162,6 +163,7 @@ export function createSnapshotSync(ports: SnapshotPorts) {
       const edit = pending
       const old = ports.current()
       if (expectedLocal && old !== expectedLocal) throw new Error('本地已更新，请重新查看确认信息')
+      if (data.version < old.version) throw new Error(OLDER_CLOUD_SNAPSHOT_NOTICE)
       if (api.commitWebSnapshot && (edit || meta.dirty || !hasSyncedBefore(meta)) && (!isEmptyData(old) || edit)) {
         saveConflictCopy(old)
         ports.conflictCopyAvailable()
@@ -293,7 +295,18 @@ export function createSnapshotSync(ports: SnapshotPorts) {
         await onDisk(writePending)
         const meta = await readSyncMeta()
         if (ports.current() !== local) throw new Error('本地已更新，请重新查看确认信息')
+        if (local.version === 3 && expected !== null) {
+          const remote = await cloud.read()
+          if (remote.revision !== expected || remote.ownerId !== ownerId) throw new Error('云端已更新，请重新查看确认信息')
+          const previous = cloudPayload(remote)
+          if (previous.version < local.version) {
+            saveConflictCopy(previous)
+            ports.conflictCopyAvailable()
+          }
+        }
+        if (ports.current() !== local) throw new Error('本地已更新，请重新查看确认信息')
         await upload(local, meta, expected, ownerId)
+        ports.report('')
       })
     },
     pull(expected: string | null, local: AppData, ownerId?: string): Promise<void> {

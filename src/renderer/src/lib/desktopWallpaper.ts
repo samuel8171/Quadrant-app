@@ -16,6 +16,10 @@ export function hasDesktopWallpaper(): boolean {
   return document.documentElement.hasAttribute('data-desktop-wallpaper')
 }
 
+export function supportsDesktopWallpaper(): boolean {
+  return isDesktopRuntime() || document.documentElement.hasAttribute('data-android-tablet')
+}
+
 function applyWallpaper(wallpaper: Wallpaper): void {
   const root = document.documentElement
   const enabled = wallpaper.image.startsWith(JPEG_PREFIX)
@@ -37,7 +41,7 @@ function applyWallpaper(wallpaper: Wallpaper): void {
 }
 
 export function restoreDesktopWallpaper(): void {
-  if (!isDesktopRuntime()) return
+  if (!supportsDesktopWallpaper()) return
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return

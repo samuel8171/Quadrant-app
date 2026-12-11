@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import GlassModal from './glass/GlassModal'
 
 interface Props {
@@ -9,7 +9,7 @@ interface Props {
 
 export default function LeaveConfirmDialog({ onResolve, onCancel }: Props): JSX.Element {
   const action = useRef(onCancel)
-  const { closing, close } = useClosing(() => action.current())
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(() => action.current())
 
   const finish = (fn: () => void): void => {
     if (closing) return
@@ -19,7 +19,7 @@ export default function LeaveConfirmDialog({ onResolve, onCancel }: Props): JSX.
 
   return (
     <GlassModal
-      closing={closing}
+      closing={closing} onExitComplete={finishClose} onReopen={reopen}
       onMaskClick={() => finish(onCancel)}
       className="confirm-modal"
       contentWidth="min(312px, calc(100vw - 96px))"

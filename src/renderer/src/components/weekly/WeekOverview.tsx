@@ -19,13 +19,16 @@ import {
   MOBILE_WEEK_START_MIN
 } from '../../lib/weeklyMobileLayout'
 import EventBlock from './EventBlock'
+import CourseTimeBlock from './CourseTimeBlock'
+import { courseOccurrences } from '../../../../shared/timetable'
+import { selectAvailableCommitments } from '../../../../shared/commitments'
 
 const HEADER_H = 44
 
 interface Props {
   monday: Date
   onOpenDay: (key: string) => void
-  onShift: (weeks: number) => void
+  onOpenCommitments?: () => void
   className?: string
   slideClass?: string
 }
@@ -33,17 +36,16 @@ interface Props {
 export default function WeekOverview({
   monday,
   onOpenDay,
-  onShift,
+  onOpenCommitments,
   className,
   slideClass
 }: Props): JSX.Element {
   const weekEvents = useAppStore((s) => s.data.weekEvents)
-  const offset = useAppStore((s) => s.data.weekCounterOffset)
-  const setOffset = useAppStore((s) => s.setWeekCounterOffset)
+  const timetable = useAppStore((s) => s.data.timetable)
+  const commitments = useAppStore((s) => s.data.commitments)
   const boardRef = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const [boardH, setBoardH] = useState(0)
-  const [editingStreak, setEditingStreak] = useState<string | null>(null)
 
   useEffect(() => {
     const el = boardRef.current
@@ -56,9 +58,9 @@ export default function WeekOverview({
   }, [])
 
   const hourPx = Math.min(64, Math.max(28, (boardH - HEADER_H) / 17))
-  const base = weekIndexFromAnchor(monday)
-  const n = streakNumber(monday, offset)
   const days = weekDays(monday)
+  const courses = courseOccurrences(timetable, dateKey(days[0]), dateKey(days[6]))
+  const pendingCount = new Set(days.flatMap((day) => selectAvailableCommitments({ commitments, weekEvents }, dateKey(day)).map((item) => item.id))).size
   const hours = Array.from(
     { length: (MOBILE_WEEK_END_MIN - MOBILE_WEEK_START_MIN) / 60 },
     (_, i) => MOBILE_WEEK_START_MIN + i * 60
@@ -76,53 +78,10 @@ export default function WeekOverview({
     grid.scrollLeft = Math.max(0, Math.min(target, grid.scrollWidth - viewportWidth))
   }, [monday.getTime()])
 
-  const commitStreak = (value: string): void => {
-    const parsed = parseInt(value, 10)
-    const next = Number.isFinite(parsed) ? Math.max(1, Math.round(parsed)) : n
-    setOffset(next - (base + 1))
-    setEditingStreak(null)
-  }
-
   return (
     <div className={`weekly-page ${className ?? ''}`}>
-      <header className="page-header weekly-header">
-        <h1>周计划</h1>
-        <span className="title-underline" />
-        <div className="week-nav">
-          <button className="icon-btn" title="上一周" onClick={() => onShift(-1)}>
-            <ChevronLeft size={16} />
-          </button>
-          <button className="icon-btn" title="下一周" onClick={() => onShift(1)}>
-            <ChevronRight size={16} />
-          </button>
-        </div>
-        <div className="streak">
-          {editingStreak === null ? (
-            <button
-              className="streak-value"
-              title="点击修改周数"
-              onClick={() => setEditingStreak(String(n))}
-            >
-              坚持第 {n} 周
-            </button>
-          ) : (
-            <input
-              className="streak-input"
-              autoFocus
-              type="number"
-              min={1}
-              value={editingStreak}
-              onChange={(e) => setEditingStreak(e.target.value)}
-              onBlur={() => commitStreak(editingStreak)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitStreak(editingStreak)
-                if (e.key === 'Escape') setEditingStreak(null)
-              }}
-            />
-          )}
-        </div>
-      </header>
-      <div className="week-range">{formatDateRange(monday)}</div>
+      <div className="week-range">{formatDateRange(monday)}{pendingCount > 0 && onOpenCommitments &&
+        <button type="button" className="modal-btn planner-week-pending" onClick={onOpenCommitments}>待排 {pendingCount} 件</button>}</div>
       <div className="week-board" ref={boardRef}>
         <div
           ref={gridRef}
@@ -164,6 +123,9 @@ export default function WeekOverview({
                     backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${hourPx}px)`
                   }}
                 >
+                  {courses.filter((course) => course.date === key).map((course) => (
+                    <CourseTimeBlock key={course.id} course={course} hourPx={hourPx} onOpen={() => onOpenDay(key)} />
+                  ))}
                   {events.map((e) => (
                     <EventBlock
                       key={e.id}
@@ -182,4 +144,38 @@ export default function WeekOverview({
       </div>
     </div>
   )
+}
+
+export function WeekOverviewControls({ monday, onShift }: { monday: Date; onShift: (weeks: number) => void }): JSX.Element {
+  const offset = useAppStore((s) => s.data.weekCounterOffset)
+  const setOffset = useAppStore((s) => s.setWeekCounterOffset)
+  const [editingStreak, setEditingStreak] = useState<string | null>(null)
+  const week = streakNumber(monday, offset)
+
+  const commitStreak = (value: string): void => {
+    const parsed = parseInt(value, 10)
+    if (Number.isFinite(parsed)) setOffset(Math.max(1, parsed) - (weekIndexFromAnchor(monday) + 1))
+    setEditingStreak(null)
+  }
+
+  return <>
+    <div className="week-nav">
+      <button type="button" className="icon-btn" title="上一周" aria-label="上一周" onClick={() => onShift(-1)}>
+        <ChevronLeft size={16} />
+      </button>
+      <button type="button" className="icon-btn" title="下一周" aria-label="下一周" onClick={() => onShift(1)}>
+        <ChevronRight size={16} />
+      </button>
+    </div>
+    <div className="streak">
+      {editingStreak === null ? <button type="button" className="streak-value" title="点击修改周数" onClick={() => setEditingStreak(String(week))}>
+        <span className="planner-streak-prefix">坚持</span>第 {week} 周
+      </button> : <input className="streak-input" aria-label="坚持周数" autoFocus type="number" min={1}
+        value={editingStreak} onChange={(event) => setEditingStreak(event.target.value)} onBlur={() => commitStreak(editingStreak)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commitStreak(editingStreak)
+          if (event.key === 'Escape') setEditingStreak(null)
+        }} />}
+    </div>
+  </>
 }

@@ -93,29 +93,6 @@ body {
   overscroll-behavior: none;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #3a4048 #15171c;
-}
-
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: #3f4650;
-  border-radius: 999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: #545d69;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 .app {
   display: flex;
   height: var(--app-height);
@@ -1068,21 +1045,35 @@ body {
 /* ------------------------------------------------------------ 大图查看器 */
 
 .image-viewer {
+  --fullscreen-morph-fill: rgba(0, 0, 0, 0.94);
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(0, 0, 0, 0.94);
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: fade-in 0.16s ease-out;
   /* 触屏自己处理缩放与平移，别让浏览器抢走手势去滚页面。 */
   touch-action: none;
   overscroll-behavior: contain;
 }
 
-.image-viewer.closing {
-  animation: fade-out 0.16s ease-in forwards;
+.fullscreen-morph-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--fullscreen-morph-fill);
+}
+
+.fullscreen-morph-content {
+  position: relative;
+  display: flex;
+  flex-direction: inherit;
+  align-items: inherit;
+  justify-content: inherit;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
 }
 
 /*
@@ -2549,25 +2540,17 @@ body {
  * 所以手机档一进排序模式就换成**全屏面板**，列表回到纵向 —— 与桌面端同一套排布、
  * 同一个轴向判定（`PresetPanel` 里没有一行逻辑是手机专属的）。
  *
- * 打开播 220ms 放大（scale .9 → 1）+ 淡入；关闭 160ms 缩小淡出
- * （`.closing` 由 `useClosing` 驱动，真正卸载发生在动画之后）。
  */
 @media (max-width: 767px) {
   .preset-sort-sheet {
+    --fullscreen-morph-fill: var(--bg);
     position: fixed;
     inset: 0;
     /* 盖过抽屉的 90 与手机 dock 的 100；幽灵卡片按 220 再压一层（见上）。 */
     z-index: 210;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
     padding: calc(12px + var(--safe-top)) 14px calc(12px + env(safe-area-inset-bottom));
-    transform-origin: center;
-    animation: preset-sort-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .preset-sort-sheet.closing {
-    animation: preset-sort-out 160ms ease-in forwards;
   }
 
   .preset-sort-head {
@@ -2679,24 +2662,6 @@ body {
   .preset-sort-list::before,
   .preset-sort-list::after {
     content: none;
-  }
-}
-
-@keyframes preset-sort-in {
-  from {
-    opacity: 0;
-    transform: scale(0.9);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes preset-sort-out {
-  to {
-    opacity: 0;
-    transform: scale(0.94);
   }
 }
 
@@ -3284,90 +3249,6 @@ body {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-/* ---------- modal & menu scale in/out ---------- */
-
-.modal-mask {
-  animation: fade-in 0.18s ease-out;
-}
-
-.modal-mask.closing {
-  animation: fade-out 0.16s ease-in forwards;
-}
-
-.modal {
-  animation: pop-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
-}
-
-.modal.closing {
-  animation: pop-out 0.16s ease-in forwards;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes pop-out {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-}
-
-/*
- * 材质板专用的淡入淡出（2026-09-27 第十六轮）。
- *
- * 它和 pop-in / pop-out 的曲线、时长完全一致，**只少一个 `transform`** ——
- * 材质板带 `backdrop-filter`，对它逐帧改缩放会让浏览器每帧重算背景采样，
- * 这是移动端玻璃卡顿的典型来源；纯 alpha 变化则只是复用已算好的结果。
- * 为什么"少一个 transform"仍要单独一份关键帧，见 glass.css §三。
- */
-@keyframes plate-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes plate-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
   }
 }
 

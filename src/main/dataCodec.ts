@@ -19,6 +19,7 @@ import {
   type WeekSettlement
 } from '../shared/types'
 import { DEFAULT_MONEY_CONFIG } from '../shared/money'
+import { decodeAppData } from '../shared/appDataCodec'
 
 export function serializeData(data: AppData): string {
   return JSON.stringify(data, null, 2)
@@ -26,6 +27,11 @@ export function serializeData(data: AppData): string {
 
 export function parseData(raw: string): AppData {
   const parsed = JSON.parse(raw) as Record<string, unknown>
+  if (parsed?.version === 3) {
+    const decoded = decodeAppData(parsed)
+    if (decoded.kind === 'ready') return decoded.data
+    throw new Error('invalid data file')
+  }
   if (!parsed || (parsed.version !== 1 && parsed.version !== 2)) {
     throw new Error('invalid data file')
   }

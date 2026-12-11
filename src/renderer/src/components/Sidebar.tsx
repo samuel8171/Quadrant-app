@@ -1,3 +1,4 @@
+import { AnimatePresence } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { CalendarDays, Cloud, CloudUpload, Grid2x2, RefreshCcw, Target, User } from 'lucide-react'
 import type { Page } from '../state/appStore'
@@ -164,16 +165,19 @@ export default function Sidebar(): JSX.Element {
           {message && <div className="sync-message">{message}</div>}
         </>
       )}
-      {confirm && (
-        <ConfirmDialog
-          message={confirmLabel(confirm.action)}
-          detail={confirm.detail}
-          warning={confirm.warning}
-          onConfirm={() => void perform(confirm)}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-      {loginOpen && <CloudLoginDialog onCancel={() => { setLoginOpen(false); setPendingAction(null) }} onLoggedIn={handleLoggedIn} />}
+      <AnimatePresence>
+        {confirm && (
+          <ConfirmDialog
+            key="cloud-confirm"
+            message={confirmLabel(confirm.action)}
+            detail={confirm.detail}
+            warning={confirm.warning}
+            onConfirm={() => void perform(confirm)}
+            onCancel={() => setConfirm(null)}
+          />
+        )}
+        {loginOpen && <CloudLoginDialog key="cloud-login" onCancel={() => { setLoginOpen(false); setPendingAction(null) }} onLoggedIn={handleLoggedIn} />}
+      </AnimatePresence>
     </aside>
   )
 }

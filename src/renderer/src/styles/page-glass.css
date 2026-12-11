@@ -1,7 +1,7 @@
 :root {
   --page-glass-background: linear-gradient(140deg, rgb(190 214 248 / .08), transparent 65%),
     rgb(20 25 34 / .50);
-  --page-glass-filter: blur(min(var(--gs-blur, 12px), 12px)) saturate(120%);
+  --page-glass-filter: blur(calc(var(--gs-blur, 16.8px) * .6)) saturate(var(--gs-sat, 140%));
 }
 
 .page-glass-material {

@@ -226,6 +226,26 @@ describe('普通编辑的自动上传', () => {
 })
 
 describe('启动对账', () => {
+  it('keeps a newer local planning snapshot when the cloud is still on v2', async () => {
+    const planned: AppData = { ...localData, version: 3 }
+    seedLocalData(planned)
+    await useAppStore.getState().init()
+    expect(useAppStore.getState().data).toEqual(planned)
+    expect(JSON.parse(storage.get(DATA_KEY)!).version).toBe(3)
+    expect(useAppStore.getState().storageNotice).toContain('云端快照版本')
+  })
+
+  it('keeps a copy of the old cloud snapshot before explicitly upgrading it', async () => {
+    const planned: AppData = { ...localData, version: 3 }
+    seedLocalData(planned)
+    await useAppStore.getState().init()
+    const info = await useAppStore.getState().inspectCloud('push')
+    expect(info.confirmation).toBeDefined()
+    expect((await useAppStore.getState().pushToCloud(info.confirmation!)).ok).toBe(true)
+    expect(cloud.pushCloudData).toHaveBeenCalledWith(planned, 'r-cloud')
+    const copies = JSON.parse(storage.get('quadrant-web-data-conflict-snapshot')!)
+    expect(copies.at(-1).data).toEqual(cloudData)
+  })
   it('本地为空且无记忆 ⇒ 采纳云端', async () => {
     seedLocalData(defaultData())
     await useAppStore.getState().init()

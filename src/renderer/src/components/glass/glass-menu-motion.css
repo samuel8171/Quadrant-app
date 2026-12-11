@@ -1,0 +1,52 @@
+.gs-layer--motion-menu .gs-anim {
+  position: relative;
+  width: 1px;
+  height: 1px;
+  z-index: var(--gs-z, auto);
+}
+
+.gs-layer--motion-menu .gs-plate {
+  box-shadow: inset 0 0 0 1px rgb(218 234 255 / .16), 0 8px 22px rgb(0 0 0 / .24);
+}
+
+.gs-layer--motion-menu .gs-anim:has(.animated-menu-items[data-exiting]) :is(.gs-panel, .gs-fallback, .gs-content) {
+  pointer-events: none;
+}
+
+.animated-menu-items { outline: none; }
+
+.animated-menu-items .context-item {
+  position: relative;
+}
+
+.animated-menu-items .context-item:hover:not(:disabled) {
+  background: transparent;
+}
+
+.animated-menu-items .context-item:active:not(:disabled) {
+  filter: brightness(1.2);
+}
+
+.animated-menu-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(145deg, rgb(186 216 255 / .19), rgb(77 163 255 / .11));
+  box-shadow: inset 0 0 0 1px rgb(194 221 255 / .16);
+}
+
+.context-item.danger .animated-menu-highlight {
+  background: rgb(240 104 120 / .15);
+  box-shadow: inset 0 0 0 1px rgb(255 171 182 / .15);
+}
+
+.animated-menu-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.animated-menu-chevron { margin-inline-start: auto; }

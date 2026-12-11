@@ -13,6 +13,8 @@ import ReactDOM from 'react-dom/client'
 import ErrorBoundary from '../src/components/ErrorBoundary'
 import Sidebar from '../src/components/Sidebar'
 import DockGlass from '../src/components/glass/DockGlass'
+import { installGlassTriggerCapture } from '../src/components/glass/glassTrigger'
+import { startGlassScrollbars } from '../src/lib/glassScrollbars'
 import GoalsPage from '../src/pages/GoalsPage'
 import MinePage from '../src/pages/MinePage'
 import QuadrantPage from '../src/pages/QuadrantPage'
@@ -21,6 +23,10 @@ import WeeklyPage from '../src/pages/WeeklyPage'
 import { useAppStore, type Page } from '../src/state/appStore'
 import { DEFAULT_MONEY_CONFIG } from '../../shared/money'
 import '../src/styles/theme.css'
+
+startGlassScrollbars()
+const stopGlassTriggerCapture = installGlassTriggerCapture()
+import.meta.hot?.dispose(stopGlassTriggerCapture)
 
 const params = new URLSearchParams(location.search)
 const pageName = (params.get('page') ?? 'quadrant') as Page

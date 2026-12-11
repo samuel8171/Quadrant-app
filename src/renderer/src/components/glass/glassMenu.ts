@@ -66,8 +66,10 @@ export function clampMenuCenter(target: string, half: number, margin = MENU_MARG
  * 用 window resize 而不是 matchMedia 监听：后者需要在 TS 里再写一遍断点像素值，
  * 又变成两处定义；resize 触发时重读计算值即可。
  */
-export function useMenuRowHeight(): number {
-  const [rowH, setRowH] = useState(MENU_ROW_FALLBACK)
+interface Viewport { width: number; height: number }
+
+export function useMenuMetrics(): { rowHeight: number; viewport: Viewport } {
+  const [metrics, setMetrics] = useState(() => ({ rowHeight: MENU_ROW_FALLBACK, viewport: readViewport() }))
 
   useLayoutEffect(() => {
     const read = (): void => {
@@ -75,20 +77,26 @@ export function useMenuRowHeight(): number {
         .getPropertyValue('--gs-menu-row')
         .trim()
       const n = Number.parseFloat(raw)
-      setRowH(Number.isFinite(n) && n > 0 ? n : MENU_ROW_FALLBACK)
+      setMetrics({ rowHeight: Number.isFinite(n) && n > 0 ? n : MENU_ROW_FALLBACK, viewport: readViewport() })
     }
     read()
     window.addEventListener('resize', read)
     return () => window.removeEventListener('resize', read)
   }, [])
 
-  return rowH
+  return metrics
+}
+
+function readViewport(): Viewport {
+  return { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
 }
 
 export interface MenuGeometry {
   center: { top: string; left: string }
   contentWidth: string
+  contentMaxHeight?: number
   padding: string
+  origin: { x: number; y: number }
 }
 
 /**
@@ -99,20 +107,60 @@ export interface MenuGeometry {
  * 右边界 435 > 视口宽 402、下边界 875 > 视口高 874）。
  * 钳制放在这里而不是调用点：三处菜单都从这个函数拿几何，改一处即全部生效。
  *
- * @param x 菜单左上角目标位置的视口横坐标
- * @param y 菜单左上角目标位置的视口纵坐标
- * @param rows 菜单项数量
- * @param rowH 当前断点下的行高，由 useMenuRowHeight 提供
+ * 先判断轴上的展开方向，再由 CSS 钳制最终位置，覆盖极窄屏和安全区的布局差异。
  */
-export function menuGeometry(x: number, y: number, rows: number, rowH: number): MenuGeometry {
-  const height = rows * rowH + MENU_PAD * 2
-  const width = MENU_WIDTH
+export function menuGeometry(x: number, y: number, rows: number, rowH: number, viewport: Viewport): MenuGeometry {
+  const { width, height } = fitMenu(rows, rowH, viewport)
+  const opensLeft = x + width + MENU_MARGIN > viewport.width
+  const opensUp = y + height + MENU_MARGIN > viewport.height
+  return atCorner(x, y, width, height, opensLeft, opensUp)
+}
+
+export function submenuGeometry(
+  trigger: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>,
+  rows: number,
+  rowHeight: number,
+  viewport: Viewport
+): MenuGeometry {
+  const gap = 4
+  const { width, height } = fitMenu(rows, rowHeight, viewport)
+  const opensLeft = trigger.right + gap + width + MENU_MARGIN > viewport.width
+  const opensUp = trigger.top + height + MENU_MARGIN > viewport.height
+  return atCorner(opensLeft ? trigger.left - gap : trigger.right + gap,
+    opensUp ? trigger.bottom : trigger.top, width, height, opensLeft, opensUp)
+}
+
+export function drawerMenuGeometry(rows: number, rowHeight: number): MenuGeometry {
+  const half = (rows * rowHeight + MENU_PAD * 2) / 2
   return {
     center: {
-      top: clampMenuCenter(`${(y + height / 2).toFixed(1)}px`, height / 2),
-      left: clampMenuCenter(`${(x + width / 2).toFixed(1)}px`, width / 2)
+      top: clampMenuCenter(`calc(100% - 12px - var(--mobile-nav-height) - env(safe-area-inset-bottom) - ${half}px)`, half),
+      left: '50%'
+    },
+    contentWidth: `calc(100vw - ${24 + MENU_PAD * 2}px)`,
+    padding: `${MENU_PAD}px`,
+    origin: { x: 0.5, y: 1 }
+  }
+}
+
+function fitMenu(rows: number, rowHeight: number, viewport: Viewport): Viewport {
+  return {
+    width: Math.max(2 * MENU_PAD + 1, Math.min(MENU_WIDTH, viewport.width - 2 * MENU_MARGIN)),
+    height: Math.max(2 * MENU_PAD + 1, Math.min(rows * rowHeight + 2 * MENU_PAD, viewport.height - 2 * MENU_MARGIN))
+  }
+}
+
+function atCorner(x: number, y: number, width: number, height: number, opensLeft: boolean, opensUp: boolean): MenuGeometry {
+  const cx = x + (opensLeft ? -1 : 1) * width / 2
+  const cy = y + (opensUp ? -1 : 1) * height / 2
+  return {
+    center: {
+      top: clampMenuCenter(`${cy.toFixed(1)}px`, height / 2),
+      left: clampMenuCenter(`${cx.toFixed(1)}px`, width / 2)
     },
     contentWidth: `${width - MENU_PAD * 2}px`,
-    padding: `${MENU_PAD}px`
+    contentMaxHeight: height - MENU_PAD * 2,
+    padding: `${MENU_PAD}px`,
+    origin: { x: Number(opensLeft), y: Number(opensUp) }
   }
 }

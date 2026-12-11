@@ -37,7 +37,7 @@ export interface GlassSettings {
   saturation: number
   /** RGB 通道分离强度。仅 Chromium 生效 */
   aberrationIntensity: number
-  /** 元件朝光标方向的弹性位移。仅 Chromium 生效 */
+  /** 预览玻璃朝指针移动的幅度。仅 Chromium 生效 */
   elasticity: number
   /** 圆角像素。两引擎均生效 */
   cornerRadius: number
@@ -86,7 +86,7 @@ export const GLASS_SLIDERS: GlassSlider[] = [
     max: 200,
     step: 1,
     suffix: '',
-    hint: '折射位移。⚠️ 目前不接线：Chromium 的 backdrop-filter 一旦挂上位移滤镜，会把前面的模糊整个替换掉（桌面端弹窗变透明就是这个原因），所以材质暂时只有「模糊 + 饱和」。',
+    hint: '控制玻璃边缘偏移背景纹理的幅度。设为 0 可关闭折射。',
     chromiumOnly: true
   },
   {
@@ -105,7 +105,7 @@ export const GLASS_SLIDERS: GlassSlider[] = [
     max: 220,
     step: 1,
     suffix: '%',
-    hint: '真实玻璃会把身后的颜色推浓。低于 100% 会显得像磨砂塑料。',
+    hint: '调整玻璃背后颜色的鲜艳程度，100% 为背景原色。',
   },
   {
     key: 'aberrationIntensity',
@@ -114,7 +114,7 @@ export const GLASS_SLIDERS: GlassSlider[] = [
     max: 10,
     step: 0.1,
     suffix: '',
-    hint: '边缘的 RGB 分离。与「位移强度」同一条链，目前同样未接线。',
+    hint: '控制玻璃边缘的红、绿、蓝通道分离量，位移强度大于 0 时可见。',
     chromiumOnly: true
   },
   {
@@ -124,7 +124,7 @@ export const GLASS_SLIDERS: GlassSlider[] = [
     max: 1,
     step: 0.01,
     suffix: '',
-    hint: '光标靠近时元件朝它拉伸的幅度。',
+    hint: '移动指针或触摸预览，观察玻璃跟随的幅度。',
     chromiumOnly: true
   },
   {
@@ -145,10 +145,7 @@ export const GLASS_MODES: { value: RefractionMode; label: string; hint: string }
   {
     value: 'shader',
     label: 'Shader',
-    hint:
-      '运行时逐像素计算位移贴图。实测代价：每打开一个玻璃层，主线程会卡住约 1.3 秒' +
-      '（1280×800 下弹窗 468×708 的实测值，贴图越大越慢、与像素数成正比）。' +
-      '除非确实要它那种边缘形状，否则不建议长期开着。'
+    hint: '按面板尺寸计算位移贴图，打开较大的面板时需要更多渲染时间。'
   }
 ]
 

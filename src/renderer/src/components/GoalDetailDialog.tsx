@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import GlassModal, { shouldAutoFocusModalInput } from './glass/GlassModal'
 
 interface Props {
@@ -11,10 +11,10 @@ interface Props {
 
 export default function GoalDetailDialog({ title, remark, onSave, onClose }: Props): JSX.Element {
   const [draft, setDraft] = useState(remark)
-  const { closing, close } = useClosing(onClose)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
 
   return (
-    <GlassModal closing={closing} onMaskClick={close}>
+    <GlassModal closing={closing} onExitComplete={finishClose} onReopen={reopen} onMaskClick={close}>
       <h3>目标详细信息</h3>
       <label className="modal-field">
         标题

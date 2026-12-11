@@ -1,6 +1,8 @@
 import { defaultData } from './defaults'
 import { DEFAULT_MONEY_CONFIG } from './money'
-import type { AppData, CanvasBounds, EventGroup, LocalSnapshot } from './types'
+import { validTimetable } from './timetable'
+import { commitmentDateMatches, validCommitments, type Commitment } from './commitments'
+import type { AppData, CanvasBounds, EventGroup, LocalSnapshot, MoneyState, WeekEvent } from './types'
 
 export const LOCAL_SNAPSHOT_META_KEY = '__quadrantLocalSnapshot'
 
@@ -68,6 +70,7 @@ function validLedgerEntry(value: unknown): boolean {
   if (value.kind !== 'planned' && value.kind !== 'unplanned') return false
   if (typeof value.done !== 'boolean') return false
   if (value.sourceId !== null && typeof value.sourceId !== 'string') return false
+  if (!optionalCommitmentId(value.commitmentId)) return false
   if (value.plannedMin !== null && !isFiniteNumber(value.plannedMin)) return false
   if (!isFiniteNumber(value.actualMin) || !isFiniteNumber(value.nightMin)) return false
   if (!isFiniteNumber(value.costTC) || !isFiniteNumber(value.deltaLT)) return false
@@ -112,7 +115,7 @@ function validQuadrantMultiplier(value: unknown): boolean {
   return isRecord(value) && QUADRANT_MULTIPLIER_KEYS.every((key) => isFiniteNumber(value[key]))
 }
 
-function validMoney(value: unknown): boolean {
+function validMoney(value: unknown): value is MoneyState {
   if (!isRecord(value)) return false
   if (typeof value.enabled !== 'boolean') return false
   if (!validOptionalDateKey(value.enabledAt)) return false
@@ -167,7 +170,22 @@ function validWeekEvent(value: unknown): value is AppData['weekEvents'][number] 
   return isRecord(value) && hasStringFields(value, ['id', 'title', 'color', 'remark', 'createdAt']) &&
     isDateKey(value.date) && [1, 2, 3, 4].includes(value.quadrant as number) &&
     isFiniteNumber(value.startMin) && isFiniteNumber(value.endMin) && typeof value.showInQuadrant === 'boolean' &&
-    optionalString(value.presetId) && optionalString(value.quadrantEventId)
+    optionalString(value.presetId) && optionalString(value.quadrantEventId) &&
+    optionalCommitmentId(value.commitmentId)
+}
+
+function optionalCommitmentId(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && value.trim().length > 0)
+}
+
+function validScheduleLink(event: WeekEvent, byId: ReadonlyMap<string, Commitment>, used: Set<string>): boolean {
+  if (event.commitmentId === undefined) return true
+  const commitment = byId.get(event.commitmentId)
+  if (!commitment || used.has(commitment.id) || event.showInQuadrant || event.quadrantEventId !== undefined ||
+      !commitmentDateMatches(commitment, event.date) || event.startMin < 0 ||
+      event.endMin > 1440 || event.startMin >= event.endMin) return false
+  used.add(commitment.id)
+  return true
 }
 
 export function validAppData(value: unknown): value is AppData {
@@ -176,14 +194,21 @@ export function validAppData(value: unknown): value is AppData {
   const groups = data.eventGroups
   if (groups !== undefined && !(Array.isArray(groups) && groups.every(validEventGroup))) return false
   const groupIds = new Set(groups?.map((group) => group.id))
-  return data.version === 2 && isFiniteNumber(data.weekCounterOffset) &&
+  const commitments = data.commitments
+  if (commitments !== undefined && (data.version !== 3 || !validCommitments(commitments))) return false
+  const byId = new Map(commitments?.map((commitment) => [commitment.id, commitment]))
+  const scheduled = new Set<string>()
+  return (data.version === 2 || data.version === 3) &&
+    (data.timetable === undefined || (data.version === 3 && validTimetable(data.timetable))) &&
+    isFiniteNumber(data.weekCounterOffset) &&
     Array.isArray(data.goals) && data.goals.every(validGoal) &&
     Array.isArray(data.events) && data.events.every(validEvent) &&
     (groups === undefined || groupIds.size === groups.length) &&
     data.events.every((event) => event.groupId === undefined || groupIds.has(event.groupId)) &&
     (data.canvasBounds === undefined || validCanvasBounds(data.canvasBounds)) &&
     Array.isArray(data.weekPresets) && data.weekPresets.every(validPreset) &&
-    Array.isArray(data.weekEvents) && data.weekEvents.every(validWeekEvent) &&
+    Array.isArray(data.weekEvents) && data.weekEvents.every((event) =>
+      validWeekEvent(event) && validScheduleLink(event, byId, scheduled)) &&
     (data.money === undefined || validMoney(data.money))
 }
 
@@ -194,8 +219,13 @@ function previewOf(value: Record<string, unknown>): AppData {
       if (validEventGroup(group) && !groups.has(group.id)) groups.set(group.id, group)
     }
   }
-  const preview = {
+  const commitments = value.version === 3 && validCommitments(value.commitments) ? value.commitments : undefined
+  const byId = new Map(commitments?.map((commitment) => [commitment.id, commitment]))
+  const scheduled = new Set<string>()
+  const preview: AppData = {
     ...defaultData(),
+    ...(value.version === 3 && validTimetable(value.timetable) ? { version: 3, timetable: value.timetable } : {}),
+    ...(commitments ? { version: 3, commitments } : {}),
     goals: Array.isArray(value.goals) ? value.goals.filter(validGoal) : [],
     eventGroups: [...groups.values()],
     events: Array.isArray(value.events) ? value.events.map((event: unknown) => {
@@ -206,7 +236,11 @@ function previewOf(value: Record<string, unknown>): AppData {
     }).filter(validEvent) : [],
     ...(validCanvasBounds(value.canvasBounds) ? { canvasBounds: value.canvasBounds } : {}),
     weekPresets: Array.isArray(value.weekPresets) ? value.weekPresets.filter(validPreset) : [],
-    weekEvents: Array.isArray(value.weekEvents) ? value.weekEvents.filter(validWeekEvent) : [],
+    weekEvents: Array.isArray(value.weekEvents) ? value.weekEvents.filter(validWeekEvent).map((event) => {
+      if (validScheduleLink(event, byId, scheduled)) return event
+      const { commitmentId: _brokenLink, ...unlinked } = event
+      return unlinked
+    }) : [],
     weekCounterOffset: isFiniteNumber(value.weekCounterOffset) ? value.weekCounterOffset : 0,
     ...(validMoney(value.money) ? { money: value.money } : {})
   }
@@ -261,7 +295,7 @@ export function decodeAppData(value: unknown): LocalSnapshot {
     value = data
   }
   if (validAppData(value)) return { kind: 'ready', data: value }
-  if (isRecord(value) && (value.version === 1 || value.version === 2)) {
+  if (isRecord(value) && (value.version === 1 || value.version === 2 || value.version === 3)) {
     const migrated = migrate(value)
     if (validAppData(migrated)) return { kind: 'ready', data: migrated }
     return { kind: 'recovery', data: previewOf(migrated) }

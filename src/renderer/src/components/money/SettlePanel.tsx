@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useClosing } from '../../hooks/useClosing'
+import { useModalClosing } from '../../hooks/useModalClosing'
 import GlassModal from '../glass/GlassModal'
 import type {
   LedgerDay,
@@ -10,6 +10,7 @@ import type {
   WeekEvent
 } from '../../../../shared/types'
 import { addDays, dateKey, parseDateKey } from '../../../../shared/dateKey'
+import { commitmentToday, getCommitmentStatus, selectCommitmentsForSettlement, type Commitment } from '../../../../shared/commitments'
 import {
   consumptionDeltaLT,
   costOfEntry,
@@ -24,6 +25,7 @@ import {
 import { QUADRANT_META } from '../../lib/quadrantMath'
 import { useAppStore } from '../../state/appStore'
 import MoneyIcon from './MoneyIcon'
+import { CommitmentCompletionDialog } from '../../pages/CommitmentsPage'
 
 /**
  * 结算面板：按**最早优先**逐日走完所有待结算的日子（spec 7.1 / 7.2）。
@@ -63,6 +65,7 @@ interface Row {
   id: string
   kind: LedgerEntryKind
   sourceId: string | null
+  commitmentId?: string
   title: string
   quadrant: Quadrant | null
   plannedMin: number | null
@@ -105,6 +108,7 @@ function toEntry(row: Row, config: MoneyConfig): LedgerEntry {
     id: row.id,
     kind: row.kind,
     sourceId: row.sourceId,
+    ...(row.commitmentId ? { commitmentId: row.commitmentId } : {}),
     title: row.title,
     quadrant: row.quadrant,
     plannedMin: row.plannedMin,
@@ -134,6 +138,7 @@ function buildRows(day: LedgerDay | undefined, events: WeekEvent[]): Row[] {
         id: entry.id,
         kind: entry.kind,
         sourceId: entry.sourceId,
+        commitmentId: entry.commitmentId,
         title: entry.title,
         quadrant: entry.quadrant,
         plannedMin: entry.plannedMin,
@@ -145,7 +150,7 @@ function buildRows(day: LedgerDay | undefined, events: WeekEvent[]): Row[] {
     }
   }
   for (const event of events) {
-    if (recorded.has(event.id)) continue
+    if (event.commitmentId || recorded.has(event.id)) continue
     const plannedMin = Math.max(0, event.endMin - event.startMin)
     rows.push({
       id: crypto.randomUUID(),
@@ -190,6 +195,7 @@ interface DayFormProps {
   date: string
   day: LedgerDay | undefined
   events: WeekEvent[]
+  commitments: Commitment[]
   config: MoneyConfig
   /**
    * **所有**早于 `date` 的「已结算、但仍挂着 `nightPending`」的日账本，最早优先。
@@ -213,6 +219,7 @@ function DayForm({
   date,
   day,
   events,
+  commitments,
   config,
   openNights,
   carriedLatePhone,
@@ -226,7 +233,10 @@ function DayForm({
   const markRestDay = useAppStore((s) => s.markRestDay)
 
   // 初始行只在本组件挂载时算一次 —— 外层用 `key={date}` 保证换一天就重挂载。
-  const [rows, setRows] = useState<Row[]>(() => buildRows(day, events))
+  const [editableRows, setRows] = useState<Row[]>(() => buildRows(day, events).filter((row) => !row.commitmentId))
+  const [completionDialog, setCompletionDialog] = useState<Commitment | null>(null)
+  const billedRows = buildRows(day, []).filter((row) => row.commitmentId)
+  const rows = [...editableRows, ...billedRows]
   const [newTitle, setNewTitle] = useState('')
   const [newMin, setNewMin] = useState('30')
   const [newQuadrant, setNewQuadrant] = useState<Quadrant>(2)
@@ -256,7 +266,7 @@ function DayForm({
    * `needed` 同时含「当天周计划里的事件」与「账本里已记录的计划内条目」，
    * 两者都是「这一天被计划过」的证据，所以由它派生而不是只看 `events`。
    */
-  const hasPlan = needed.length > 0
+  const hasPlan = needed.length > 0 || commitments.length > 0
   /** 休息日的固定扣款，从 config 现算（不写死 64）。 */
   const restCost = restDayCost(config)
 
@@ -289,7 +299,7 @@ function DayForm({
    * 绕开休息日的固定扣款。规则住在纯函数里，store 的提交闸门读同一条规则。
    */
   const entryList = rows.map((r) => toEntry(r, config))
-  const freeUnplanned = isFreeUnplannedSettlement(entryList, config)
+  const freeUnplanned = isFreeUnplannedSettlement(entryList, config) && commitments.length === 0
 
   const patchRow = (id: string, patch: Partial<Row>): void => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)))
@@ -447,6 +457,25 @@ function DayForm({
         </div>
       )}
 
+      {commitments.length > 0 && <div className="settle-section">
+        <h3 className="settle-section-title">限期事项</h3>
+        <ul className="settle-rows">
+          {commitments.map((item) => {
+            const status = getCommitmentStatus(item, commitmentToday(new Date(), item.timeZone))
+            return <li className="settle-row" key={item.id}>
+              <span className="settle-row-title">{item.title}</span>
+              {item.completion
+                ? <span className="settle-plan">{status === 'completed' ? '按期完成' : '逾期补做'} · {item.completion.actualDate}</span>
+                : <button type="button" className="modal-btn" onClick={() => setCompletionDialog(item)}>
+                    {status === 'expired' ? '记录补做' : '补录完成'}
+                  </button>}
+            </li>
+          })}
+        </ul>
+        {completionDialog && <CommitmentCompletionDialog commitment={completionDialog} source="settlement"
+          defaultDate={date} onClose={() => setCompletionDialog(null)} />}
+      </div>}
+
       <div className="settle-section">
         <h3 className="settle-section-title">① 计划内的事</h3>
         {needed.length === 0 && <p className="settle-empty">这一天没有计划内的事件</p>}
@@ -457,6 +486,7 @@ function DayForm({
                 <input
                   type="checkbox"
                   checked={row.done}
+                  disabled={Boolean(row.commitmentId)}
                   onChange={(e) => patchRow(row.id, { done: e.target.checked })}
                 />
                 <span className="settle-row-title">{row.title}</span>
@@ -467,6 +497,7 @@ function DayForm({
                     type="number"
                     min={0}
                     value={row.actualMin}
+                    disabled={Boolean(row.commitmentId)}
                     onChange={(e) => patchRow(row.id, { actualMin: Math.max(0, Number(e.target.value)) })}
                   />
                   <span className="settle-unit">分钟</span>
@@ -715,7 +746,7 @@ function DayForm({
           )}
         </span>
         {/* 免费路只留给「有计划却被放弃」的那一天，见上面分支块的注释。 */}
-        {hasPlan && (
+        {needed.length > 0 && billedRows.length === 0 && (
           <button type="button" className="settle-nothing" onClick={commitNothingDone}>
             {`那天我什么都没做（计划内 ${needed.length} 条全记未完成，娱币 −${needed.length * config.missPenaltyLT}；深夜也记为空）`}
           </button>
@@ -754,8 +785,9 @@ interface Props {
 export default function SettlePanel({ onClose, onOpenDay }: Props): JSX.Element | null {
   const money = useAppStore((s) => s.data.money)
   const weekEvents = useAppStore((s) => s.data.weekEvents)
+  const commitments = useAppStore((s) => s.data.commitments)
   const today = dateKey(new Date())
-  const { closing, close } = useClosing(onClose)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
 
   const pending = useMemo(
     () => (money?.enabled === true ? pendingDays(money, today) : []),
@@ -791,7 +823,7 @@ export default function SettlePanel({ onClose, onOpenDay }: Props): JSX.Element 
    */
   return (
     <GlassModal
-      closing={closing}
+      closing={closing} onExitComplete={finishClose} onReopen={reopen}
       onMaskClick={close}
       className="settle-panel"
       contentWidth="min(600px, calc(100vw - 96px))"
@@ -813,6 +845,7 @@ export default function SettlePanel({ onClose, onOpenDay }: Props): JSX.Element 
         date={date}
         day={day}
         events={events}
+        commitments={selectCommitmentsForSettlement({ commitments, weekEvents }, date)}
         config={money.config}
         openNights={openNights}
         carriedLatePhone={carriedLatePhone}

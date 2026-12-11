@@ -7,7 +7,7 @@
  *
  *   liquid-glass-react 的折射来自 **SVG 位移滤镜**，而只有 Chromium 会把
  *   `backdrop-filter` 里的 `url()` 当回事（实测**确实渲染**，只是强度受模糊量支配，
- *   见 §一 `.gs-plate.gs-refract`）。上游 README 也写着
+ *   见 `.gs-refraction`）。上游 README 也写着
  *   「Safari and Firefox only partially support the effect
  *    (displacement will not be visible)」。
  *
@@ -23,7 +23,7 @@
  *
  * ── 材质在哪一层（2026-09-24 修正，改这里之前务必读）
  *
- * **材质与染色只定义一次，在 `.gs-plate` 上**，两档共用。
+ * **磨砂与染色由 `.gs-plate` 提供**，两档共用。Chromium 额外绘制边缘折射。
  * 不能放在 liquid-glass-react 的面板上：库把材质放在 `span.glass__warp`，
  * 而它是**库根节点（带 transform）的后代**；带 transform 的元素在 Chromium 里
  * 就是一个 backdrop root，后代的 backdrop 只剩"这个根节点自己画过的东西"，
@@ -249,7 +249,8 @@
  *     若给内容 +1，它会多跳一层正 z，压过原本压在它上面的同级元素
  *     （手机 dock 的按钮就是这么被盖住并吞掉点击的）。
  */
-.gs-plate {
+.gs-plate,
+.gs-refraction {
   position: absolute;
   left: 0;
   top: 0;
@@ -259,12 +260,24 @@
   margin-top: calc(var(--gs-panel-h, 0px) * -0.5);
   z-index: var(--gs-z, auto);
   border-radius: var(--gs-radius, 32px);
+  pointer-events: none;
+}
+
+.gs-plate {
   /* 染色是"永远不会失效"的那一层：backdrop-filter 不被支持时，靠它保住对比度 */
   background: var(--gs-tint);
   backdrop-filter: blur(var(--gs-blur, 6px)) saturate(var(--gs-sat, 140%));
   -webkit-backdrop-filter: blur(var(--gs-blur, 6px)) saturate(var(--gs-sat, 140%));
-  /* 它盖在弹窗遮罩上，吞掉点击就等于"点遮罩关闭"失效；交互元素个别打开 */
-  pointer-events: none;
+}
+
+/* This layer samples the plate beneath it. The center stays entirely with the blur plate. */
+.gs-refraction {
+  box-sizing: border-box;
+  padding: min(16px, calc(var(--gs-panel-h) * .24));
+  mask-image: linear-gradient(rgb(255 255 255 / .55) 0 0), linear-gradient(white 0 0);
+  mask-clip: border-box, content-box;
+  mask-composite: subtract;
+  backdrop-filter: var(--gs-fid, none);
 }
 
 .gs-anim {
@@ -272,81 +285,6 @@
   width: 0;
   height: 0;
 }
-
-/*
- * 折射档：把库的位移滤镜接进来（**本节结论已于 2026-09-27 第十六轮作废，见文末的撤线说明**）。
- *
- * 下文那些"url() 有输出"的实测是成立的，但它们量的是"位移本身有没有画出来"，
- * 没量"盖上 url() 之后 blur() 还在不在"——而后者才是本轮翻车的地方：
- * url() 的输出会**替换**掉前一步的模糊。读这一节请连着文末那段一起读。
- *
- * **2026-09-24 二次实测：它是生效的，只是强度被模糊量压住了。** 这两句都要读，
- * 上一轮记的"Chromium 静默忽略 backdrop-filter 里的 url()"是**错的**，作废。
- *
- * 本轮的判据（`tmp/settings-truth.mjs` + `tmp/settings-judge.py`，都带正对照）：
- *
- *   · 同一处 `!important` 覆盖、只保留 url()（正对照） 与不覆盖相比 **Δ0.000、Δmax 0**
- *     ⇒ 覆盖本身无副作用，下面的差值可以归因给 url()；
- *   · 去掉 url()                                 Δmean 2.9  Δmax 11  4.9% 像素变化
- *     ⇒ **url() 有输出**，不是被忽略；
- *   · 直接改库里那张滤镜的 `feDisplacementMap@scale`（-118/… → 0 vs 200，
- *     声明一个字都不动）：模糊 16.8px 时 Δmax 10~16、3.4~6.3% 像素变化；
- *     **把模糊降到 4px 时 Δmean 27.9、Δmax 108、73.4% 像素变化**（彩色背景上还会带动彩度）。
- *     ⇒ 位移真的进了材质，而且**可见度几乎完全由模糊量决定**。
- *
- * 这也解释了用户为什么觉得"这几个滑块没反应"：blurAmount 0.4 = 16.8px，
- * 位移的对象已经是"一片糊"，只剩边缘一点点梯度可搬。设置面板里那句
- * 「实际模糊 ≥12px 时已糊掉边缘位移，想要折射就把模糊量降到 0.2 以下」
- * 现在有了量级依据：**0.4 时只剩约 1/12**（Δmax 108 → 16）。
- *
- * 仍然成立的另一条（所以位移**不能**挂在 `filter:` 上）：
- *   `backdrop-filter: blur() saturate()` ＋ `filter: url("#库滤镜")`
- *   → 按 CSS Filter Effects 规范，**带 `filter` 的元素自己就是一个 backdrop root**，
- *     于是它的 `backdrop-filter` 采不到任何东西 —— 材质整个消失。
- *     实测（事件表单弹窗，分区取样，与"无材质"逐位比对，`tmp/cmpR3/`）：
- *       中心带  无材质 28.51/g0.296   磨砂 29.84/g0.265   再挂 filter 27.58/g0.308
- *       左边缘  无材质 30.96/g6.708   磨砂 32.38/g6.231   再挂 filter **30.96/g6.708**
- *     后两列逐位相同 ⇒ 不是"产生了位移"，而是**材质被抹掉了**。
- *     （与本项目最早那条结论同源：带 transform 的祖先会抽干后代的 backdrop。
- *       `filter` 是同一个规则在"元素自己"身上的版本。）
- *   即：**位移只能写在 `backdrop-filter` 的 `url()` 里**（Chromium 认），
- *   写在同一个元素的 `filter:` 上会把材质掐死。库把两者放在同一层
- *   （`span.glass__warp`），所以库自己的材质零输出、被我们显式关掉。
- *
- * 结论：材质由 `.gs-plate` 用 `backdrop-filter` 唯一提供 = 磨砂 + 位移 + 染色 + 镜面边；
- * **"想看得见折射"的杠杆是模糊量，不是位移强度。**
- *
- * 保留 `url()` 而不是删掉它：它就是折射本体的接线处（本档只在 chromium 引擎出现，
- * 见 `.gs-layer[data-glass-engine]`）。降级档（WebKit/Firefox）不挂这条类，
- * 那些引擎不渲染 backdrop-filter 里的 url()，与上游 README 的说法一致。
- *
- * ⚠️ **2026-09-27 第十六轮：折射接线已经撤掉，这里刻意不再写 `url()`。**
- *
- * 事情的顺序值得完整记下来，因为它是"两个 bug 互相掩盖"的典型：
- *
- * ① 下面这段注释曾在这里**提前闭合**（正文里多写了一个注释终止符），紧随的说明文字
- *    于是成了 CSS 顶层的裸 token，按语法被解析器连同 `.gs-plate.gs-refract { … }`
- *    一起当成"选择器非法的规则"**整条丢弃** ⇒ 折射**从未真正接上过**（类名还在、
- *    `--gs-fid` 还在，只有计算值少了 `url(`）。
- * ② 第十六轮把注释改对、规则复活，紧接着用户报"桌面端弹窗整块变透明、模糊没了"。
- *    根因是 `backdrop-filter` 里的 `url(#滤镜)`：**它是一个完整的滤镜图，若该图的
- *    第一个原语不是 `SourceGraphic`（库的滤镜从 `feImage` 起手），它的输出会
- *    *替换*掉前面 `blur()` 的结果** —— 于是模糊被抹掉，只剩位移与 0.34 的染色。
- *    ⇒ 换句话说：①那个"写坏的注释"其实一直在替应用挡着②这个真正的缺陷。
- *
- * 因此现在的做法是**明确地不接线**：`.gs-plate` 只保留 `blur() saturate()`，
- * `--gs-fid` 与 `gs-refract` 类名继续挂着（含义改为"库的 SVG 滤镜已捞到"，
- * 供设置面板与探针观察），但**绝不进 `backdrop-filter` 的链**。
- * `scripts/glass-material-probe.mjs` 有一条反向断言守着：chromium 档的
- * `backdrop-filter` 里**不许出现 `url(`**。
- *
- * 还想折腾折射的话，方向不是"把 url() 加回去"，而是另找一条不替换 backdrop 的路
- * （例如对材质板做真正的位移而不借用库的滤镜图）——那是一条独立的路，别在这里试。
- *
- * 顺带一条**写注释的硬规矩**：注释正文里**绝不能出现注释终止符本身**。
- * 本轮在 CSS 与 JS 里各复发了一次（同一句话里引用它），两次都是"注释在句子中间被截断"。
- * 要引用请写成"注释终止符"或 `* /`。
- */
 
 /*
  * 降级档把染色压重：没有折射时，染色是可读性的主要来源。
@@ -539,36 +477,6 @@
 }
 
 /* ==========================================================================
- * 三、入场 / 退场
- * ========================================================================== */
-
-/* Fade both surfaces together while keeping the mask, rim and material aligned. */
-.gs-anchor > .gs-anim:is(.gs-pop-in, .gs-pop-out) {
-  position: relative;
-  z-index: var(--gs-z, auto);
-}
-
-.gs-anim.gs-pop-in,
-.gs-plate.gs-pop-in {
-  animation: plate-fade-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
-}
-
-.gs-anim.gs-pop-out,
-.gs-plate.gs-pop-out {
-  animation: plate-fade-out 0.16s ease-in forwards;
-}
-
-/* 减少动效偏好下两档都不做动画 */
-@media (prefers-reduced-motion: reduce) {
-  .gs-plate.gs-pop-in,
-  .gs-plate.gs-pop-out,
-  .gs-anim.gs-pop-in,
-  .gs-anim.gs-pop-out {
-    animation: none;
-  }
-}
-
-/* ==========================================================================
  * 四、玻璃化的具体浮层
  * ========================================================================== */
 
@@ -675,7 +583,7 @@
  * ⚠️ 这条**只对 chromium 档有意义**：降级档不渲染库那棵子树，两档读数都在噪声内
  * （R3-F2 复量见 `docs/probes/trend-glass/`）。
  */
-.gs-layer--dock .gs-plate {
+.gs-layer--dock :is(.gs-plate, .gs-refraction) {
   z-index: 50;
 }
 
@@ -1000,6 +908,14 @@
   overflow-y: auto;
   /* 内容比面板窄时不该出现横向滚动条（长英文/URL 靠换行处理） */
   overflow-x: hidden;
+}
+
+/* The library caches the size of its decorative layers on mount and window resize.
+   Static dialogs already track the actual face through GlassSurface's ResizeObserver. */
+.gs-layer--dialog[data-glass-engine='chromium'] .gs-anim > :is(div.pointer-events-none, span) {
+  width: var(--gs-panel-w) !important;
+  height: var(--gs-panel-h) !important;
+  transition-property: transform, opacity !important;
 }
 
 /*

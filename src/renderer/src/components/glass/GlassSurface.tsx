@@ -6,6 +6,7 @@ import {
   useState
 } from 'react'
 import LiquidGlass from 'liquid-glass-react'
+import { motion, type HTMLMotionProps } from 'motion/react'
 import { effectiveBlurPx, useGlassStore, type RefractionMode } from '../../lib/glassSettings'
 import './glass.css'
 
@@ -36,22 +37,8 @@ import './glass.css'
  * 包含块（与 `filter` 同规则），套在面板外面会把面板的定位基准整个改掉，
  * 还会形成"材质板尺寸 ← 可见面 ← 包含块宽度"的回路（两者都实测踩过）。
  *
- * **折射（位移滤镜）能生效，但写在 `backdrop-filter` 的 `url()` 里，不写在 `filter:` 上**
- * （2026-09-24 二次实测；上一轮记的"url() 被 Chromium 静默忽略"已作废）：
- *   · 写进 `backdrop-filter: url(#fid)` —— 实测**是渲染的**。判据带正对照：
- *     同一处 `!important` 覆盖只留 url() 与不覆盖 Δ0.000（覆盖无副作用），
- *     去掉 url() 则 Δmean 2.9/Δmax 11；直接把库里 `feDisplacementMap@scale`
- *     在 0 与 200 之间改（声明一字不动），模糊 16.8px 时 Δmax 10~16，
- *     **模糊 4px 时 Δmax 108、73.4% 像素变化** ⇒ 位移确实进了材质。
- *   · 挂成材质板自己的 `filter: url(#fid)` 则按规范让该元素成为 backdrop root，
- *     它的 `backdrop-filter` 随即采不到东西 ⇒ **材质整个消失**（分区逐位等于"无材质"）。
- *   即"位移只能走 backdrop-filter 的 url()，走 filter 会把材质掐死"。
- *   **折射可见度的真正杠杆是模糊量**：默认 blurAmount 0.4 = 16.8px，位移的对象
- *   已经是一片糊，效果只剩约 1/12；想看得见就把它降到 0.2 以下（设置面板已提示）。
- *   见 glass.css 的 `.gs-plate.gs-refract` 注释与 `tmp/settings-truth.mjs`。
- *
- * 位移滤镜 id 只能从库里"捞"：`GlassFilter` 未导出，但它是库根节点的子节点，
- * `svg > defs > filter` 就是它。捞不到就退化成纯磨砂（不会让弹窗再次透明）。
+ * 折射层与磨砂板同级，绘制在磨砂之后、内容之前。它使用库提供的位移滤镜，
+ * 并把输出限在边缘。磨砂板保持原生 blur/saturate，中央文字位于独立内容面。
  *
  * ── 原有约束
  *
@@ -87,6 +74,8 @@ import './glass.css'
 
 /** 关掉指针跟随时喂给库的固定值。用模块常量：每次渲染都新建对象会让内部 effect 反复重挂 */
 const NEUTRAL: { x: number; y: number } = { x: 0, y: 0 }
+
+const motionGeometry = ['left', 'top', 'width', 'height', 'marginLeft', 'marginTop'] as const
 
 export interface GlassSurfaceProps {
   /**
@@ -135,8 +124,11 @@ export interface GlassSurfaceProps {
    * 三处菜单都传 `menu`。
    */
   contentRole?: string
-  /** 入场/退场动画。动画加在材质板上，见 glass.css §三 */
-  anim?: 'in' | 'out' | 'none'
+  /** Motion moves the material itself, keeping its backdrop outside transformed ancestors. */
+  plateMotion?: HTMLMotionProps<'div'>
+  /** Optional independent animation for the face and its unscaled content. */
+  faceMotion?: HTMLMotionProps<'div'>
+  onGeometry?: (geometry: { width: number; height: number; x: number; y: number }) => void
   /**
    * 是否启用指针跟随（弹性位移 + 高光追光）。
    *
@@ -159,7 +151,9 @@ export default function GlassSurface({
   panelClassName = '',
   contentClassName = '',
   contentRole,
-  anim = 'none',
+  plateMotion,
+  faceMotion,
+  onGeometry,
   interactive = false,
   layerPrefix
 }: GlassSurfaceProps): JSX.Element {
@@ -174,6 +168,8 @@ export default function GlassSurface({
 
   const layerRef = useRef<HTMLDivElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const plateRef = useRef<HTMLDivElement>(null)
+  const refractionRef = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   const [filterId, setFilterId] = useState<string | null>(null)
   /**
@@ -195,8 +191,6 @@ export default function GlassSurface({
    * 换句话说这里要的是「有没有布局」，不是「有多大」。
    */
   const [laid, setLaid] = useState(false)
-
-  const animClass = anim === 'in' ? ' gs-pop-in' : anim === 'out' ? ' gs-pop-out' : ''
 
   /*
    * 断点不写成常量：显隐由 CSS 媒体查询决定（`.gs-layer--menu` / `--dock` 各写一次），
@@ -251,6 +245,18 @@ export default function GlassSurface({
     return () => ro.disconnect()
   }, [engine, laid])
 
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    if (!host || !box || !onGeometry) return
+    const measure = (): void => {
+      const { x, y } = host.getBoundingClientRect()
+      onGeometry({ width: box.w, height: box.h, x, y })
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [box, onGeometry])
+
   /*
    * 捞库内部生成的位移滤镜 id。
    *
@@ -296,6 +302,37 @@ export default function GlassSurface({
     // 首次量到尺寸前不显示：此时材质板是 0×0，露出来只会在错误的形状上闪一下
     ...(box ? null : { visibility: 'hidden' })
   } as CSSProperties
+  const showRefraction = engine === 'chromium' && Boolean(box && filterId) && displacementScale > 0
+
+  useLayoutEffect(() => {
+    const plate = plateRef.current
+    const refraction = refractionRef.current
+    if (!plateMotion || !showRefraction || !plate || !refraction) return
+
+    // Copy the actual projected transform. A second spring can lag the plate when a frame is dropped.
+    const mirror = (): void => {
+      const { transform, transformOrigin, opacity } = getComputedStyle(plate)
+      for (const key of motionGeometry) refraction.style[key] = plate.style[key]
+      refraction.style.transform = transform
+      refraction.style.transformOrigin = transformOrigin
+      refraction.style.opacity = opacity
+    }
+    const observer = new MutationObserver(mirror)
+    observer.observe(plate, { attributes: true, attributeFilter: ['style'] })
+    mirror()
+
+    // Motion can also put part of the transition on the compositor, without mutating the style attribute.
+    let frame = 0
+    const stopAt = performance.now() + 500
+    const sample = (): void => {
+      mirror()
+      if (performance.now() < stopAt || plate.getAnimations().some((animation) => animation.playState === 'running')) {
+        frame = requestAnimationFrame(sample)
+      }
+    }
+    frame = requestAnimationFrame(sample)
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+  }, [plateMotion, showRefraction])
 
   const content = (
     <div
@@ -383,11 +420,18 @@ export default function GlassSurface({
          * 定位只用 left/top + 负边距，**不用 transform 居中**（虽然元素自己的
          * transform 不影响自己的 backdrop-filter，但没必要引入这条依赖）。
          */}
-        <div
-          className={`gs-plate${filterId ? ' gs-refract' : ''}${animClass}`}
-          style={plateStyle}
-        />
-        <div className={`gs-anim${animClass}`}>{panel}</div>
+        {plateMotion && box ? <motion.div
+          {...plateMotion}
+          ref={plateRef}
+          className={`gs-plate${filterId ? ' gs-refract' : ''} ${plateMotion.className ?? ''}`.trim()}
+          style={{ ...plateStyle, ...plateMotion.style }}
+        /> : <div
+          className={`gs-plate${filterId ? ' gs-refract' : ''}`}
+          style={plateStyle as CSSProperties}
+        />}
+        {showRefraction && <div ref={refractionRef} aria-hidden="true" className="gs-refraction" style={plateStyle} />}
+        {faceMotion ? <motion.div {...faceMotion} className={`gs-anim ${faceMotion.className ?? ''}`.trim()}>{panel}</motion.div>
+          : <div className="gs-anim">{panel}</div>}
       </div>
     </div>
   )

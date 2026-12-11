@@ -1,3 +1,6 @@
+import type { Timetable } from './timetable'
+import type { Commitment } from './commitments'
+
 export type Quadrant = 1 | 2 | 3 | 4
 
 /** 持久化的跨象限卡组。成员仍是各自独立的 QuadrantEvent。 */
@@ -104,11 +107,12 @@ export interface WeekEvent {
   presetId?: string
   showInQuadrant: boolean
   quadrantEventId?: string
+  commitmentId?: string
   createdAt: string
 }
 
 export interface AppData {
-  version: 2
+  version: 2 | 3
   goals: Goal[]
   events: QuadrantEvent[]
   /** 缺失时按旧版散卡数据读取。 */
@@ -118,6 +122,8 @@ export interface AppData {
   weekPresets: WeekPreset[]
   weekEvents: WeekEvent[]
   weekCounterOffset: number
+  timetable?: Timetable
+  commitments?: Commitment[]
   /**
    * 金钱系统状态。**可选**：`undefined` = 该功能从未启用（等价于关闭）。
    *
@@ -195,6 +201,7 @@ export interface LedgerEntry {
   kind: LedgerEntryKind
   /** planned → weekEvent.id / quadrantEvent.id；unplanned 为 null。 */
   sourceId: string | null
+  commitmentId?: string
   /** 标题快照，源事件被删除后账本仍可读。 */
   title: string
   quadrant: Quadrant | null

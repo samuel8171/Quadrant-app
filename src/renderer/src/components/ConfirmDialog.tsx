@@ -1,4 +1,4 @@
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import GlassModal from './glass/GlassModal'
 
 interface Props {
@@ -12,10 +12,10 @@ interface Props {
 }
 
 export default function ConfirmDialog({ message, detail, warning, onConfirm, onCancel }: Props): JSX.Element {
-  const { closing, close } = useClosing(onCancel)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onCancel)
   return (
     <GlassModal
-      closing={closing}
+      closing={closing} onExitComplete={finishClose} onReopen={reopen}
       onMaskClick={close}
       className="confirm-modal"
       /* 原 `.confirm-modal` 的外宽是 360px，玻璃版内边距 24px，故内容宽 312px */

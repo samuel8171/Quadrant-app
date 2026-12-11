@@ -1,9 +1,5 @@
-import { useEffect } from 'react'
-import { createPortal } from 'react-dom'
-import { Check, ClipboardPaste, Copy, Eraser, ImagePlus, Info, Save, Scissors, Trash2 } from 'lucide-react'
-import { useClosing } from '../hooks/useClosing'
-import GlassSurface from './glass/GlassSurface'
-import { menuGeometry, useMenuRowHeight } from './glass/glassMenu'
+import { Check, ClipboardPaste, Copy, ImagePlus, Info, Save, Scissors, Trash2 } from 'lucide-react'
+import AnimatedGlassMenu from './glass/AnimatedGlassMenu'
 
 export interface ContextMenuState {
   x: number
@@ -16,7 +12,7 @@ export interface ContextMenuState {
 type MenuAction = 'complete' | 'cut' | 'copy' | 'paste' | 'delete' | 'save' | 'detail' | 'photo'
 
 interface Props {
-  menu: ContextMenuState
+  menu: ContextMenuState | null
   canPaste: boolean
   /** 该事件还能不能再加照片（未达上限）。画布上的空白菜单不显示本项。 */
   canAddPhoto: boolean
@@ -48,16 +44,7 @@ export default function ContextMenu({
   onAction,
   onClose
 }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose)
-  useEffect(() => {
-    const onDown = (e: PointerEvent): void => {
-      if (e.button !== 0 || (e.target as Element | null)?.closest('.gs-layer--menu')) return
-      close()
-    }
-    window.addEventListener('pointerdown', onDown)
-    return () => window.removeEventListener('pointerdown', onDown)
-  }, [close])
-  const items = menu.eventId
+  const items = menu?.eventId
     ? ITEMS.filter(
         (item) =>
           (item.action !== 'photo' || canAddPhoto) &&
@@ -65,43 +52,8 @@ export default function ContextMenu({
       )
     : ITEMS.filter((item) => item.action === 'paste')
 
-  /*
-   * 菜单不做指针跟随（interactive 默认 false）。
-   * 库的弹性位移会让元件朝光标方向平移，而这里的每一行都是即刻生效的操作
-   * （含不可撤销的「删除」）——让点击目标在指针接近时轻微移动，是拿误触风险
-   * 换一点观感，不划算。玻璃的静态质感已经足够。
-   *
-   * 行高从 CSS 读（桌面 34 / 手机 48），不能写常量：移动端的
-   * `.context-item` 为了触摸目标另有尺寸，写死会让菜单顶部整体偏移。
-   */
-  const rowH = useMenuRowHeight()
-  const geo = menuGeometry(menu.x, menu.y, items.length, rowH)
-
-  return createPortal(
-    <GlassSurface
-      center={geo.center}
-      contentWidth={geo.contentWidth}
-      padding={geo.padding}
-      layerClassName="gs-layer--menu"
-      contentRole="menu"
-      anim={closing ? 'out' : 'in'}
-    >
-      {items.map(({ action, label, icon: Icon }) => (
-        <button
-          key={action}
-          role="menuitem"
-          className={`context-item${action === 'delete' ? ' danger' : ''}`}
-          disabled={action === 'paste' && !canPaste}
-          onClick={() => {
-            onAction(action)
-            close()
-          }}
-        >
-          <Icon size={15} />
-          {label}
-        </button>
-      ))}
-    </GlassSurface>,
-    document.body
-  )
+  return <AnimatedGlassMenu placement={menu} onClose={onClose} items={items.map(({ action, label, icon }) => ({
+    key: action, label, icon, danger: action === 'delete', disabled: action === 'paste' && !canPaste,
+    onSelect: () => onAction(action)
+  }))} />
 }

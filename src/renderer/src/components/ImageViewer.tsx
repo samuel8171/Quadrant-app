@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { useIsPresent } from 'motion/react'
 import { acquirePhotoUrl, releasePhotoUrl } from '../lib/photoStore'
-import { useClosing } from '../hooks/useClosing'
+import FullscreenMorph, { type FullscreenOrigin } from './glass/FullscreenMorph'
 
 interface Props {
   /** 该事件的全部照片 id（至少 1 张）。 */
@@ -10,6 +11,7 @@ interface Props {
   initialIndex: number
   /** 事件标题，作为查看器的副标题。 */
   caption?: string
+  origin?: FullscreenOrigin
   onClose: () => void
 }
 
@@ -28,8 +30,8 @@ const MAX_SCALE = 6
  * "单指还是双指"。这里用 `pointers` Map 跟踪活动指针，2 个以上才进入捏合，
  * 单指只做平移（未放大时即翻页）——否则捏合过程中画面会被当成拖拽而乱跳。
  */
-export default function ImageViewer({ photoIds, initialIndex, caption, onClose }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose, 160)
+export default function ImageViewer({ photoIds, initialIndex, caption, origin, onClose: close }: Props): JSX.Element {
+  const isPresent = useIsPresent()
   const [index, setIndex] = useState(() => clampIndex(initialIndex, photoIds.length))
   const [url, setUrl] = useState<string | null>(null)
   const [scale, setScale] = useState(MIN_SCALE)
@@ -97,6 +99,7 @@ export default function ImageViewer({ photoIds, initialIndex, caption, onClose }
   )
 
   useEffect(() => {
+    if (!isPresent) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') close()
       if (e.key === 'ArrowLeft') go(-1)
@@ -105,7 +108,7 @@ export default function ImageViewer({ photoIds, initialIndex, caption, onClose }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [close, go, resetZoom])
+  }, [close, go, isPresent, resetZoom])
 
   const onPointerDown = (e: React.PointerEvent): void => {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -185,8 +188,12 @@ export default function ImageViewer({ photoIds, initialIndex, caption, onClose }
   }
 
   return (
-    <div
-      className={`image-viewer${closing ? ' closing' : ''}`}
+    <FullscreenMorph
+      className="image-viewer"
+      origin={origin}
+      role="dialog"
+      aria-modal="true"
+      aria-label="查看图片"
       onClick={close}
       onWheel={onWheel}
       onDoubleClick={onDoubleClick}
@@ -195,6 +202,7 @@ export default function ImageViewer({ photoIds, initialIndex, caption, onClose }
         type="button"
         className="image-viewer-close"
         aria-label="退出图片查看"
+        autoFocus
         // 右上角退出：独立于遮罩点击，并且不冒泡（否则会被 close 处理两次）。
         onClick={(e) => {
           e.stopPropagation()
@@ -247,7 +255,7 @@ export default function ImageViewer({ photoIds, initialIndex, caption, onClose }
           ))}
         </div>
       )}
-    </div>
+    </FullscreenMorph>
   )
 }
 

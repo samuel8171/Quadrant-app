@@ -1,4 +1,4 @@
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import GlassModal from './glass/GlassModal'
 
 interface Props {
@@ -8,10 +8,10 @@ interface Props {
 }
 
 export default function AlertDialog({ title = '提示', message, onClose }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
   return (
     <GlassModal
-      closing={closing}
+      closing={closing} onExitComplete={finishClose} onReopen={reopen}
       onMaskClick={close}
       className="confirm-modal"
       contentWidth="min(312px, calc(100vw - 96px))"

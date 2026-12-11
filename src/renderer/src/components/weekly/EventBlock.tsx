@@ -82,7 +82,7 @@ export default function EventBlock({
         top,
         height,
         transform: dragOffset === undefined ? undefined : `translateY(${dragOffset}px)`,
-        background: withAlpha(event.color, overview ? 0.3 : 0.18),
+        backgroundColor: withAlpha(event.color, overview ? 0.3 : 0.18),
         borderColor: withAlpha(event.color, 0.55),
         boxShadow: `inset 3px 0 0 0 ${event.color}`
       }}

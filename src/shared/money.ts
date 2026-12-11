@@ -778,6 +778,11 @@ function ledgerWindowStart(money: MoneyState, today: string): string {
   return enabledAt !== undefined && enabledAt > base ? enabledAt : base
 }
 
+export function canBillCommitmentOnDate(money: MoneyState | undefined, date: string, today: string): boolean {
+  return money?.enabled === true && date >= ledgerWindowStart(money, today) && date <= today &&
+    money.days.find((day) => day.date === date)?.settledAt == null
+}
+
 /**
  * 为 `[today − 7, today)` 里的**每一天**补出一条未结算的日账本（spec R2 §4）。
  *

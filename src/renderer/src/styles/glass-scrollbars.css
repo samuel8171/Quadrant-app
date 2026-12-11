@@ -1,0 +1,45 @@
+/* Keep the application's overflow and positioning rules on the existing viewports. */
+@import 'overlayscrollbars/styles/overlayscrollbars.css' layer(overlay-scrollbars);
+
+.os-theme-glass {
+  --os-size: 13px;
+  --os-padding-axis: 3px;
+  --os-padding-perpendicular: 3px;
+  --os-track-border-radius: 999px;
+  --os-track-bg: rgb(14 22 35 / .22);
+  --os-track-bg-hover: rgb(14 22 35 / .43);
+  --os-track-bg-active: var(--os-track-bg-hover);
+  --os-handle-border-radius: 999px;
+  --os-handle-border: 1px solid rgb(225 241 255 / .36);
+  --os-handle-border-hover: 1px solid rgb(225 241 255 / .58);
+  --os-handle-border-active: var(--os-handle-border-hover);
+  --os-handle-bg: linear-gradient(120deg, rgb(234 246 255 / .54), rgb(124 166 221 / .42));
+  --os-handle-bg-hover: linear-gradient(120deg, rgb(242 248 255 / .76), rgb(131 184 249 / .61));
+  --os-handle-bg-active: var(--os-handle-bg-hover);
+  --os-handle-interactive-area-offset: 3px;
+  --os-handle-min-size: 25px;
+  z-index: 3;
+}
+
+.os-theme-glass .os-scrollbar-handle {
+  -webkit-backdrop-filter: blur(5px) saturate(1.35);
+  backdrop-filter: blur(5px) saturate(1.35);
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / .2), 0 1px 3px rgb(8 15 27 / .32);
+}
+
+/* A visible thumb must still follow the visibility of its scroll area. */
+.os-theme-glass.os-scrollbar-visible:not(.os-scrollbar-auto-hide-hidden),
+.os-theme-glass.os-scrollbar-interaction.os-scrollbar-visible {
+  visibility: inherit;
+}
+
+/* Browser-owned input scrolling stays native. */
+:where(textarea, select) {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(150 177 209 / .56) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-theme-glass,
+  .os-theme-glass :is(.os-scrollbar-track, .os-scrollbar-handle) { transition: none; }
+}

@@ -1,8 +1,8 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
 import { X } from 'lucide-react'
 import type { EventGroup, Quadrant, QuadrantEvent } from '../../../shared/types'
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import { MOTION_EASE, MOTION_MS } from '../lib/motion'
 import { QUADRANT_META } from '../lib/quadrantMath'
 import GlassModal from './glass/GlassModal'
@@ -22,44 +22,13 @@ export function QuadrantDialog({
   onClose: () => void
   children: ReactNode
 }): JSX.Element {
-  const panel = useRef<HTMLElement>(null)
-  const titleId = useId()
-  const { closing, close } = useClosing(onClose)
-  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
 
   return (
-    <GlassModal closing={closing} className="quadrant-group-glass" onMaskClick={close} contentWidth={`min(${width}px, calc(100vw - 28px))`} padding="20px">
-      <section
-        ref={panel}
-        className="quadrant-dialog"
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-            return
-          }
-          if (e.key !== 'Tab') return
-          const items = e.currentTarget.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
-          )
-          const first = items[0]
-          const last = items[items.length - 1]
-          if (e.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) {
-            e.preventDefault()
-            last?.focus()
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault()
-            first?.focus()
-          }
-        }}
-      >
+    <GlassModal closing={closing} onExitComplete={finishClose} onReopen={reopen} className="quadrant-group-glass" onMaskClick={close} contentWidth={`min(${width}px, calc(100vw - 28px))`} padding="20px">
+      <section className="quadrant-dialog">
         <header>
-          <h2 id={titleId}>{title}</h2>
+          <h2>{title}</h2>
           <button className="quadrant-dialog-close" type="button" onClick={close} aria-label="关闭"><X size={18} /></button>
         </header>
         {children}

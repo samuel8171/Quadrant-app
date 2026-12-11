@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseData, serializeData } from '../src/main/dataCodec'
-import { defaultData } from '../src/shared/defaults'
+import { defaultData, isEmptyData } from '../src/shared/defaults'
 import { decodeAppData, validAppData } from '../src/shared/appDataCodec'
 import { DEFAULT_MONEY_CONFIG } from '../src/shared/money'
 import type { AppData } from '../src/shared/types'
@@ -13,6 +13,32 @@ const baseData: AppData = {
   weekEvents: [],
   weekCounterOffset: 0
 }
+
+describe('v3 planning snapshots', () => {
+  const snapshot: AppData = {
+    ...defaultData(), version: 3,
+    timetable: {
+      activeTermId: 'term', terms: [{
+        id: 'term', name: '第一学期', firstMonday: '2026-11-23', weekCount: 16,
+        timeZone: 'Asia/Shanghai', periods: []
+      }], courses: [], overrides: []
+    }
+  }
+
+  it('round-trips planning fields across the shared and desktop codecs', () => {
+    expect(decodeAppData(snapshot)).toEqual({ kind: 'ready', data: snapshot })
+    expect(parseData(serializeData(snapshot))).toEqual(snapshot)
+    expect(isEmptyData(snapshot)).toBe(false)
+  })
+
+  it('rejects downgrade and retains readable planning data in recovery mode', () => {
+    expect(validAppData({ ...snapshot, version: 2 })).toBe(false)
+    expect(decodeAppData({ ...snapshot, goals: null })).toMatchObject({
+      kind: 'recovery', data: { version: 3, timetable: snapshot.timetable }
+    })
+    expect(decodeAppData({ ...snapshot, timetable: { ...snapshot.timetable, activeTermId: 'missing' } }).kind).toBe('recovery')
+  })
+})
 
 const sampleDataWithMoney: AppData = {
   ...baseData,

@@ -9,17 +9,19 @@ import {
   Plus,
   Trash2
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
+import { AnimatePresence } from 'motion/react'
+import type { Commitment } from '../../../../shared/commitments'
 import type { WeekPreset } from '../../../../shared/types'
-import { useClosing } from '../../hooks/useClosing'
+import FullscreenMorph, { fullscreenOrigin, type FullscreenOrigin } from '../glass/FullscreenMorph'
 import { withAlpha } from '../../lib/color'
 import { MOTION_EASE, MOTION_MS, MOTION_SETTLE_MS } from '../../lib/motion'
 import { QUADRANT_META } from '../../lib/quadrantMath'
 import { formatDuration } from '../../lib/weekRules'
 import { shouldUsePresetOnTap } from '../../lib/weeklyMobileLayout'
-import { PRESET_DRAG_MIME, beginPresetDrag, endPresetDrag } from '../../lib/presetDrag'
+import { COMMITMENT_DRAG_MIME, PRESET_DRAG_MIME, beginPresetDrag, endPresetDrag } from '../../lib/presetDrag'
 import { moveWithin, orderAfterDrop, resolveDropIndex, type Axis, type DropTarget } from '../../lib/presetReorder'
 
 /**
@@ -43,6 +45,13 @@ function prefersReducedMotion(): boolean {
 
 interface Props {
   presets: WeekPreset[]
+  commitments: Commitment[]
+  onSchedule: (item: Commitment) => void
+  commitmentTouch: {
+    start: (event: ReactPointerEvent<HTMLSpanElement>, id: string) => void
+    move: (event: ReactPointerEvent<HTMLSpanElement>) => void
+    finish: (event: ReactPointerEvent<HTMLSpanElement>, drop: boolean) => void
+  }
   onAdd: () => void
   onEdit: (preset: WeekPreset) => void
   onUse: (preset: WeekPreset) => void
@@ -54,6 +63,28 @@ interface Props {
    * `setPresetOrder` 上。这样顺序的持久化方式换一种，面板一行都不用改。
    */
   onReorder: (ids: string[]) => void
+}
+
+function presetCardStyle(color: string, duration: number, mobile: boolean): CSSProperties {
+  return {
+    background: withAlpha(color, 0.12),
+    borderColor: withAlpha(color, 0.45),
+    height: mobile ? undefined : Math.min(260, Math.max(56, 56 + (duration / 60) * 24))
+  }
+}
+
+function PresetCardContent({ title, quadrant, duration, scope }: {
+  title: string; quadrant: WeekPreset['quadrant']; duration?: number; scope?: Commitment['scope']
+}): JSX.Element {
+  const meta = QUADRANT_META[quadrant]
+  return <>
+    <span className="preset-title">{title}</span>
+    {(scope || (duration ?? 0) >= 45) && <span className="preset-meta">
+      <span className="quad-dot" style={{ background: meta.color }} />
+      <span>{meta.label}{scope && ` · ${scope === 'day' ? '本日' : '本周'}限期`}</span>
+    </span>}
+    {duration !== undefined && <span className="preset-duration">{formatDuration(duration)}</span>}
+  </>
 }
 
 /**
@@ -109,6 +140,9 @@ function listOrigin(list: HTMLDivElement): { x: number; y: number } {
 
 export default function PresetPanel({
   presets,
+  commitments,
+  onSchedule,
+  commitmentTouch,
   onAdd,
   onEdit,
   onUse,
@@ -127,6 +161,10 @@ export default function PresetPanel({
   )
   /** 「调整顺序」模式。开启后卡片不再响应点击/拖到时间轴，只做排序。 */
   const [reorder, setReorder] = useState(false)
+  const [sheetOrigin, setSheetOrigin] = useState<FullscreenOrigin>()
+  const [sheetExiting, setSheetExiting] = useState(false)
+  const sortTriggerRef = useRef<HTMLButtonElement>(null)
+  const restoreSortFocus = useRef(false)
   const [drag, setDrag] = useState<DragState | null>(null)
   const sessionRef = useRef<DragSession | null>(null)
   const indexRef = useRef(0)
@@ -192,11 +230,30 @@ export default function PresetPanel({
     if (reorder) setExpanded(true)
   }, [isMobile, reorder])
 
-  /*
-   * 全屏排序面板的退场。用与三处菜单同一个 `useClosing`：
-   * 先播 160ms 的缩小淡出，再真正卸载（直接卸载会让"放大打开"显得有头无尾）。
-   */
-  const { closing: sheetClosing, close: closeSheet } = useClosing(() => setReorder(false), 160)
+  const closeSheet = useCallback((): void => {
+    restoreSortFocus.current = true
+    setSheetExiting(true)
+    setReorder(false)
+  }, [])
+
+  useEffect(() => {
+    if (!sortSheetOpen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      closeSheet()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sortSheetOpen, closeSheet])
+
+  useEffect(() => {
+    if ((!isMobile || (!sortSheetOpen && !sheetExiting)) && restoreSortFocus.current) {
+      restoreSortFocus.current = false
+      sortTriggerRef.current?.focus({ preventScroll: true })
+    }
+    if (!isMobile && sheetExiting) setSheetExiting(false)
+  }, [isMobile, sortSheetOpen, sheetExiting])
 
   /*
    * 桌面端没有"收起"这个概念：面板在侧栏里不遮挡任何东西，列表恒显、标题不可点。
@@ -379,8 +436,6 @@ export default function PresetPanel({
    * （需求：「随后逻辑与桌面端同」）。
    */
   const renderCard = (preset: WeekPreset, index: number): JSX.Element => {
-    const quadrant = QUADRANT_META[preset.quadrant]
-    const showMeta = preset.durationMin >= 45
     const isSource = drag?.id === preset.id
     return (
       <div
@@ -398,15 +453,7 @@ export default function PresetPanel({
          */
         draggable={!reorder}
         title={reorder ? '拖动左侧手柄调整顺序' : '拖到左侧时间轴创建事件'}
-        style={{
-          background: withAlpha(preset.color, 0.12),
-          borderColor: withAlpha(preset.color, 0.45),
-          // 高度只在桌面端随预设时长伸缩；手机抽屉里的卡片是固定尺寸的横排条目，
-          // 尺寸交给 CSS（theme.css 的 .preset-card），内联高度会盖掉它。
-          height: isMobile && !sortSheetOpen
-            ? undefined
-            : Math.min(260, Math.max(56, 56 + (preset.durationMin / 60) * 24))
-        }}
+        style={presetCardStyle(preset.color, preset.durationMin, isMobile && !sortSheetOpen)}
         onDragStart={(e) => {
           // 时间轴在 dragover 阶段读不到 dataTransfer 内容，靠这个登记簿反查预设。
           beginPresetDrag(preset.id)
@@ -446,14 +493,7 @@ export default function PresetPanel({
             <GripVertical size={16} />
           </span>
         )}
-        <div className="preset-title">{preset.title}</div>
-        {showMeta && (
-          <div className="preset-meta">
-            <span className="quad-dot" style={{ background: quadrant.color }} />
-            <span>{quadrant.label}</span>
-          </div>
-        )}
-        <div className="preset-duration">{formatDuration(preset.durationMin)}</div>
+        <PresetCardContent title={preset.title} quadrant={preset.quadrant} duration={preset.durationMin} />
         <div className="preset-actions">
           {reorder ? (
             <>
@@ -511,7 +551,28 @@ export default function PresetPanel({
       className={`preset-list${extraClass}${drag?.phase === 'dragging' ? ' is-dragging' : ''}`}
       ref={attachListRef}
     >
-      {presets.length === 0 && <div className="preset-empty">暂无预设，点击 ＋ 新建</div>}
+      {!extraClass && commitments.map((item) => <button key={item.id} type="button" className="preset-card planner-pinned-preset"
+        style={presetCardStyle(QUADRANT_META[item.quadrant].color, item.durationMin ?? 30, isMobile)}
+        disabled={reorder} draggable={!reorder}
+        title={`点击安排「${item.title}」，也可拖入时间轴`} onClick={() => onSchedule(item)}
+        onDragStart={(event) => {
+          beginPresetDrag(item.id, 'commitment')
+          event.dataTransfer.setData(COMMITMENT_DRAG_MIME, item.id)
+          event.dataTransfer.effectAllowed = 'copy'
+        }}
+        onDragEnd={endPresetDrag}>
+        <PresetCardContent title={item.title} quadrant={item.quadrant} duration={item.durationMin} scope={item.scope} />
+        {!reorder && <span className="planner-preset-grip" title="拖入时间轴" aria-hidden="true"
+          onPointerDown={(event) => commitmentTouch.start(event, item.id)}
+          onPointerMove={commitmentTouch.move}
+          onPointerUp={(event) => commitmentTouch.finish(event, true)}
+          onPointerCancel={(event) => commitmentTouch.finish(event, false)}
+          onLostPointerCapture={(event) => commitmentTouch.finish(event, false)}
+          onClick={(event) => event.stopPropagation()}>
+          <GripVertical size={16} />
+        </span>}
+      </button>)}
+      {presets.length === 0 && (extraClass || !commitments.length) && <div className="preset-empty">暂无预设，点击 ＋ 新建</div>}
       {rendered.map(renderCard)}
     </div>
   )
@@ -596,37 +657,35 @@ export default function PresetPanel({
    * 全屏之后列表回到**纵向**，与桌面端同一套排布、同一个轴向判定（`renderList`
    * 里没有一行是手机专属的），交互逻辑因此与桌面端完全一致。
    *
-   * 打开时播 220ms 的放大（scale .9 → 1）+ 淡入，关闭时 160ms 缩小淡出（见 CSS）。
+   * 退场留住列表，完成后才把同一组排序引用交还给底部抽屉。
    */
-  if (sortSheetOpen) {
-    return (
-      <>
-        {createPortal(
-          <div className={`preset-sort-sheet${sheetClosing ? ' closing' : ''}`}>
-            <div className="preset-sort-head">
-              <h3>调整顺序</h3>
-              <button type="button" className="preset-sort-done" onClick={closeSheet}>
-                <Check size={15} />
-                完成
-              </button>
-            </div>
-            {renderList(' preset-sort-list')}
-          </div>,
-          document.body
-        )}
-        {ghostNode}
-      </>
-    )
-  }
+  const sheet = isMobile && createPortal(
+    <AnimatePresence onExitComplete={() => setSheetExiting(false)}>
+      {sortSheetOpen && <FullscreenMorph key="preset-sort" className="preset-sort-sheet" origin={sheetOrigin}
+        role="dialog" aria-modal="true" aria-label="调整事件预设顺序">
+        <div className="preset-sort-head">
+          <h3>调整顺序</h3>
+          <button type="button" className="preset-sort-done" onClick={closeSheet} autoFocus>
+            <Check size={15} />
+            完成
+          </button>
+        </div>
+        {renderList(' preset-sort-list')}
+      </FullscreenMorph>}
+    </AnimatePresence>,
+    document.body
+  )
 
   const headContent = (
     <>
-      <h3>事件预设{presets.length > 0 ? ` · ${presets.length}` : ''}</h3>
+      <h3>事件预设{presets.length + commitments.length > 0 ? ` · ${presets.length + commitments.length}` : ''}</h3>
       {collapsible && <ChevronDown size={16} />}
     </>
   )
 
-  return (
+  return <>
+    {sheet}
+    {(!isMobile || (!sortSheetOpen && !sheetExiting)) && (
     <aside className={`preset-panel${listOpen ? ' expanded' : ' collapsed'}${reorder ? ' reordering' : ''}`}>
       <div className="preset-head">
         {collapsible ? (
@@ -644,11 +703,15 @@ export default function PresetPanel({
           {/* 只有一张卡片时没有"顺序"可言，入口直接不出现（而不是点进去什么都没有）。 */}
           {presets.length > 1 && (
             <button
+              ref={sortTriggerRef}
               className={`icon-btn${reorder ? ' active' : ''}`}
               title={reorder ? '完成排序' : '调整顺序'}
               aria-label={reorder ? '完成排序' : '调整顺序'}
               aria-pressed={reorder}
-              onClick={() => setReorder((value) => !value)}
+              onClick={(event) => {
+                if (isMobile) setSheetOrigin(fullscreenOrigin(event.currentTarget))
+                setReorder((value) => !value)
+              }}
             >
               {reorder ? <Check size={16} /> : <ArrowUpDown size={16} />}
             </button>
@@ -665,7 +728,8 @@ export default function PresetPanel({
        * 内层的 min-height: 0 必须写，否则轨道不会被压到 0，收起等于没反应。
        */}
       <div className="preset-collapse">{renderList('')}</div>
-      {ghostNode}
     </aside>
-  )
+    )}
+    {ghostNode}
+  </>
 }

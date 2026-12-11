@@ -39,6 +39,8 @@ export function isEmptyData(data: AppData): boolean {
     data.events.length === 0 &&
     data.weekPresets.length === 0 &&
     data.weekEvents.length === 0 &&
+    data.timetable === undefined &&
+    (data.commitments?.length ?? 0) === 0 &&
     (data.money === undefined || (data.money.days.length === 0 && data.money.weeks.length === 0))
   )
 }

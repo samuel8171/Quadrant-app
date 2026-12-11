@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
 import Sidebar from './components/Sidebar'
 import DockGlass from './components/glass/DockGlass'
+import ConfirmDialog from './components/ConfirmDialog'
 import LeaveConfirmDialog from './components/LeaveConfirmDialog'
 import GoalsPage from './pages/GoalsPage'
 import QuadrantPage from './pages/QuadrantPage'
@@ -8,11 +10,14 @@ import WeeklyPage from './pages/WeeklyPage'
 import ReviewPage from './pages/ReviewPage'
 import MinePage from './pages/MinePage'
 import { installInertialScroll } from './lib/inertialScroll'
-import { useAppStore, type Page } from './state/appStore'
+import { useAppStore, type CloudConfirmation, type Page } from './state/appStore'
 import LoginPage from './pages/LoginPage'
 import { subscribeSyncNotices, supabase } from './lib/cloudSync2'
-import { readConflictCopies } from './lib/snapshotSync'
+import { OLDER_CLOUD_SNAPSHOT_NOTICE, readConflictCopies } from './lib/snapshotSync'
 import { readSyncMeta } from './lib/syncMeta'
+import { useAndroidShell } from './lib/useAndroidShell'
+import { isAndroidRuntime } from './lib/androidRuntime'
+import { isDesktopRuntime } from './lib/platformApi'
 
 const PAGE_ORDER: Page[] = ['goals', 'quadrant', 'weekly', 'review', 'mine']
 
@@ -28,9 +33,48 @@ function downloadConflictCopies(): void {
 }
 
 export default function App(): JSX.Element {
-  const isDesktop = Boolean((window as any).quadrantApi)
+  const isDesktop = isDesktopRuntime()
+  const android = isAndroidRuntime()
   const [authenticated, setAuthenticated] = useState(isDesktop)
-  useEffect(() => { if (!isDesktop) { supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session))); const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => setAuthenticated(Boolean(session))); return () => sub.subscription.unsubscribe() } }, [isDesktop])
+  const [accountError, setAccountError] = useState('')
+  const [checkingAccount, setCheckingAccount] = useState(android)
+  const [syncConfirmation, setSyncConfirmation] = useState<{ detail: string; target: CloudConfirmation } | null>(null)
+  const [syncMessage, setSyncMessage] = useState('')
+  useEffect(() => {
+    if (isDesktop) return
+    let live = true
+    let epoch = 0
+    let acceptedOwner: string | undefined
+    const ownerKey = 'quadrant-android-snapshot-owner'
+    const update = (session: Session | null): void => {
+      const token = ++epoch
+      const owner = session?.user.id
+      setAccountError('')
+      if (!android || !owner || owner === acceptedOwner) {
+        setAuthenticated(Boolean(owner))
+        setCheckingAccount(false)
+        return
+      }
+      setAuthenticated(false)
+      setCheckingAccount(true)
+      void readSyncMeta().then((meta) => {
+        if (!live || token !== epoch) return
+        const savedOwner = window.localStorage.getItem(ownerKey)
+        if ((savedOwner && savedOwner !== owner) || (meta.ownerId && meta.ownerId !== owner)) {
+          setAccountError('本机存档属于另一账号。请返回并登录原账号。')
+          return
+        }
+        window.localStorage.setItem(ownerKey, owner)
+        acceptedOwner = owner
+        setAuthenticated(true)
+      }).catch(() => {
+        if (live && token === epoch) setAccountError('无法校验本机存档归属。请重新登录。')
+      }).finally(() => { if (live && token === epoch) setCheckingAccount(false) })
+    }
+    void supabase.auth.getSession().then(({ data }) => { if (live && epoch === 0) update(data.session) })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => { if (live) update(session) })
+    return () => { live = false; subscription.unsubscribe() }
+  }, [android, isDesktop])
   const page = useAppStore((s) => s.page)
   const storageNotice = useAppStore((s) => s.storageNotice)
   const recoveryData = useAppStore((s) => s.recoveryMode ? s.data : null)
@@ -42,6 +86,7 @@ export default function App(): JSX.Element {
   const syncOnResume = useAppStore((s) => s.syncOnResume)
   const pendingPage = useAppStore((s) => s.pendingPage)
   const resolveLeave = useAppStore((s) => s.resolveLeave)
+  useAndroidShell({ authenticated, loaded, syncOnResume, saveNow })
 
   const prevIndexRef = useRef(0)
   const firstRef = useRef(true)
@@ -85,13 +130,13 @@ export default function App(): JSX.Element {
       if (document.visibilityState === 'visible') void syncOnResume()
     }
     const onOnline = (): void => void syncOnResume()
-    document.addEventListener('visibilitychange', onVisible)
+    if (!android) document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onOnline)
     return () => {
-      document.removeEventListener('visibilitychange', onVisible)
+      if (!android) document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onOnline)
     }
-  }, [authenticated, isDesktop, syncOnResume])
+  }, [authenticated, android, isDesktop, syncOnResume])
 
   useEffect(() => {
     // 保存防抖是 500ms，而浏览器/Electron 关闭页面时不会等定时器。
@@ -104,7 +149,12 @@ export default function App(): JSX.Element {
     }
   }, [saveNow])
 
-  if (!authenticated) return <LoginPage onLoggedIn={() => setAuthenticated(true)} />
+  if (checkingAccount) return <main role="status">正在校验本机存档…</main>
+  if (accountError) return <main className="storage-notice">
+    <p role="alert">{accountError}</p>
+    <button type="button" onClick={() => void supabase.auth.signOut({ scope: 'local' })}>返回登录</button>
+  </main>
+  if (!authenticated) return <LoginPage onLoggedIn={() => { if (!android) setAuthenticated(true) }} />
 
   if (!loaded) return <main role="status">{storageNotice || '正在读取存档…'}</main>
 
@@ -122,9 +172,16 @@ export default function App(): JSX.Element {
       <DockGlass />
       <Sidebar />
       <main className="content">
-        {(storageNotice || hasConflictCopies) && (
+        {(storageNotice || hasConflictCopies || syncMessage) && (
           <div className="storage-notice">
             {storageNotice && <span role="status">{storageNotice}</span>}
+            {storageNotice === OLDER_CLOUD_SNAPSHOT_NOTICE && <button type="button" onClick={() => {
+              void useAppStore.getState().inspectCloud('push').then((info) => {
+                if (info.confirmation) setSyncConfirmation({ detail: info.detail, target: info.confirmation })
+                else setSyncMessage(info.detail)
+              })
+            }}>查看同步选项</button>}
+            {syncMessage && <span role="status">{syncMessage}</span>}
             {hasConflictCopies && (
               <button type="button" onClick={downloadConflictCopies}>下载本地冲突副本</button>
             )}
@@ -150,6 +207,10 @@ export default function App(): JSX.Element {
           </div>
         )}
       </main>
+      {syncConfirmation && <ConfirmDialog message="上传本机计划表和数据？" detail={`${syncConfirmation.detail}\n旧云端快照将作为本地冲突副本保留。`}
+        warning onCancel={() => setSyncConfirmation(null)} onConfirm={() => {
+          void useAppStore.getState().pushToCloud(syncConfirmation.target).then((result) => setSyncMessage(result.message))
+        }} />}
       {pendingPage && (
         <LeaveConfirmDialog
           onResolve={(action) => resolveLeave(action)}

@@ -350,7 +350,9 @@ function clampToGrid(min: number, duration: number): number {
   return Math.min(Math.max(rounded, DAY_START_MIN), DAY_END_MIN - duration)
 }
 
-function isFreeSlot(others: WeekEvent[], start: number, duration: number): boolean {
+type OccupiedTime = Pick<WeekEvent, 'startMin' | 'endMin'>
+
+function isFreeSlot(others: readonly OccupiedTime[], start: number, duration: number): boolean {
   return !others.some((o) => overlaps(start, start + duration, o.startMin, o.endMin))
 }
 
@@ -364,7 +366,7 @@ function isFreeSlot(others: WeekEvent[], start: number, duration: number): boole
  * 3. 完全没有空位时返回 `null`，由调用方保持原位（不提交）。
  */
 export function snapEventStart(
-  others: WeekEvent[],
+  others: readonly OccupiedTime[],
   durationMin: number,
   pointerMin: number,
   hint?: SnapHint
@@ -382,7 +384,7 @@ export function snapEventStart(
 }
 
 function scanDirection(
-  others: WeekEvent[],
+  others: readonly OccupiedTime[],
   duration: number,
   desired: number,
   direction: SnapHint

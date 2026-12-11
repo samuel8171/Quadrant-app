@@ -1,8 +1,11 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { AnimatePresence } from 'motion/react'
 import type { EventGroup, Quadrant, QuadrantEvent } from '../../../shared/types'
 import { MAX_EVENT_PHOTOS } from '../../../shared/types'
 import { DEFAULT_MONEY_CONFIG, isEventBilledOn } from '../../../shared/money'
 import { dateKey } from '../../../shared/dateKey'
+import { commitmentGraceEndDate, commitmentToday, findOpenCommitmentForCard, type Commitment } from '../../../shared/commitments'
+import { CommitmentBindingDialog, CommitmentCompletionDialog } from './CommitmentsPage'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ContextMenu, { type ContextMenuState } from '../components/ContextMenu'
 import EventCard from '../components/EventCard'
@@ -10,6 +13,7 @@ import EventDetailDialog from '../components/EventDetailDialog'
 import QuadrantGroupDialog, { QuadrantChoices, QuadrantDialog } from '../components/QuadrantGroupDialog'
 import QuadrantList from '../components/QuadrantList'
 import ImageViewer from '../components/ImageViewer'
+import { fullscreenOrigin, type FullscreenOrigin } from '../components/glass/FullscreenMorph'
 import QuadrantCostBubble from '../components/money/QuadrantCostBubble'
 import { previewMove } from '../lib/eventRules'
 import { quadrantEventRect, rectsOverlap } from '../lib/quadrantSync'
@@ -203,6 +207,10 @@ function readCamera(): Camera {
 
 export default function QuadrantPage(): JSX.Element {
   const events = useAppStore((s) => s.data.events)
+  const commitments = useAppStore((s) => s.data.commitments)
+  const quadrantCardToOpen = useAppStore((s) => s.quadrantCardToOpen)
+  const clearQuadrantCardToOpen = useAppStore((s) => s.clearQuadrantCardToOpen)
+  const recoveryMode = useAppStore((s) => s.recoveryMode)
   const groups = useAppStore((s) => s.data.eventGroups ?? EMPTY_GROUPS)
   const savedBounds = useAppStore((s) => s.data.canvasBounds)
   const createEventGroupWithEvents = useAppStore((s) => s.createEventGroupWithEvents)
@@ -276,6 +284,8 @@ export default function QuadrantPage(): JSX.Element {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [deletePendingId, setDeletePendingId] = useState<string | null>(null)
+  const [bindingId, setBindingId] = useState<string | null>(null)
+  const [completing, setCompleting] = useState<Commitment | null>(null)
   /** 正在为哪个事件记一次用时（计费气泡的锚点）。null = 气泡不显示。 */
   const [billingId, setBillingId] = useState<string | null>(null)
   const [dragPreview, setDragPreview] = useState<PreviewState | null>(null)
@@ -283,7 +293,7 @@ export default function QuadrantPage(): JSX.Element {
   /** 已展开缩略图条的事件 id 集合（短按切换，可多个同时展开）。 */
   const [photosOpen, setPhotosOpen] = useState<Set<string>>(() => new Set())
   /** 图片查看器：{ 事件 id, 初始下标 }。 */
-  const [viewer, setViewer] = useState<{ eventId: string; index: number } | null>(null)
+  const [viewer, setViewer] = useState<{ eventId: string; index: number; origin: FullscreenOrigin } | null>(null)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [photoFailedId, setPhotoFailedId] = useState<string | null>(null)
   const photoProcessingRef = useRef(false)
@@ -1159,6 +1169,11 @@ export default function QuadrantPage(): JSX.Element {
   const now = new Date()
   const nowMin = now.getHours() * 60 + now.getMinutes()
   const today = dateKey(now)
+  const detailCommitment = detailId ? findOpenCommitmentForCard(commitments ?? [], detailId) : undefined
+  const canBindDetail = !detailCommitment || commitmentToday(now, detailCommitment.timeZone) > commitmentGraceEndDate(detailCommitment)
+  const menuCommitment = menu?.eventId ? findOpenCommitmentForCard(commitments ?? [], menu.eventId) : undefined
+  const deleteCommitment = deletePendingId ? findOpenCommitmentForCard(commitments ?? [], deletePendingId) : undefined
+  const canCancelOnDelete = deleteCommitment && commitmentToday(now, deleteCommitment.timeZone) <= deleteCommitment.endDate
   const billingEvent = billingId ? events.find((e) => e.id === billingId) : undefined
   const billingAlreadyDone =
     billingEvent && money ? isEventBilledOn(money.days, today, billingEvent.id) : false
@@ -1218,6 +1233,28 @@ export default function QuadrantPage(): JSX.Element {
     setRevealedMemberId(event.id)
     setSelectedId(event.id)
     requestAnimationFrame(() => canvasCardElement(event.id)?.focus({ preventScroll: true }))
+  }
+
+  useEffect(() => {
+    if (!quadrantCardToOpen) return
+    const event = events.find((item) => item.id === quadrantCardToOpen)
+    clearQuadrantCardToOpen()
+    if (event) {
+      locateEvent(event)
+      setDetailId(event.id)
+    }
+  }, [quadrantCardToOpen, events, clearQuadrantCardToOpen])
+
+  const removePendingCard = (cancelBinding = false): void => {
+    const target = events.find((event) => event.id === deletePendingId)
+    if (!target) return
+    deleteEvent(target.id, cancelBinding)
+    if (useAppStore.getState().data.events.some((event) => event.id === target.id)) return
+    for (const id of target.photos ?? []) {
+      forgetPhotoUrl(id)
+      void removePhoto(id)
+    }
+    if (selectedId === target.id) setSelectedId(null)
   }
 
   const openCreate = (): void => {
@@ -1465,7 +1502,7 @@ export default function QuadrantPage(): JSX.Element {
                     else setDetailId(event.id)
                   }}
                   onSelect={() => setSelectedId(event.id)}
-                  onOpenPhoto={(index) => setViewer({ eventId: event.id, index })}
+                  onOpenPhoto={(index, trigger) => setViewer({ eventId: event.id, index, origin: fullscreenOrigin(trigger) })}
                   onDeletePhoto={(index) => {
                     const id = event.photos?.[index]
                     if (id) void removeEventPhoto(event.id, id)
@@ -1581,7 +1618,7 @@ export default function QuadrantPage(): JSX.Element {
                * 整条路径跑在同一个时钟、同一个日期上（跨零点不再各算各的）。
                */
               const photoIds = target.photos ?? []
-              completeQuadrantEvent(target, answer, nowMin, today)
+              if (!completeQuadrantEvent(target, answer, nowMin, today)) return
               /*
                * 照片实体必须跟着一起回收，与「删除事件」那条路径同规矩：
                * 事件一旦不在，挂在上面的 id 就再也访问不到，实体却还占着
@@ -1609,18 +1646,16 @@ export default function QuadrantPage(): JSX.Element {
           onGroupDrop={handleGroupDrop}
         />
       )}
-      {menu && (
-        <ContextMenu
-          key={`${menu.x}:${menu.y}:${menu.eventId ?? ''}`}
+      <ContextMenu
           menu={menu}
           canPaste={hasClipboardEvent()}
-          canAddPhoto={canAddPhotoTo(menu.eventId)}
-          canComplete={moneyEnabled}
+          canAddPhoto={canAddPhotoTo(menu?.eventId)}
+          canComplete={!recoveryMode && (moneyEnabled || Boolean(menuCommitment))}
           onAction={(action) => {
+            if (!menu) return
             if (action === 'complete' && menu.eventId) {
-              // 打开计费气泡（紧接着 close() 收起菜单），而不是直接落账 ——
-              // 落账要等用户在气泡里确认答案。
-              setBillingId(menu.eventId)
+              if (menuCommitment) setCompleting(menuCommitment)
+              else setBillingId(menu.eventId)
             }
             if (action === 'cut') {
               cutEvent(menu.eventId!)
@@ -1639,95 +1674,111 @@ export default function QuadrantPage(): JSX.Element {
             if (action === 'detail') setDetailId(menu.eventId!)
           }}
           onClose={() => setMenu((current) => current === menu ? null : current)}
-        />
-      )}
-      {detailEvent && (
-        <EventDetailDialog
-          key={detailEvent.id}
-          event={detailEvent}
-          onSave={(patch) => updateEvent(detailEvent.id, patch, view)}
-          onClose={() => setDetailId(null)}
-          onAddPhotos={() => startAddPhoto(detailEvent.id)}
-          onDeletePhoto={(id) => void removeEventPhoto(detailEvent.id, id)}
-          photoBusy={photoBusy}
-          photoFailed={photoFailedId === detailEvent.id}
-        />
-      )}
-      {createDraft && (
-        <QuadrantDialog title="添加事件" width={380} onClose={closeCreate}>
-          <form className="quadrant-create-form" onSubmit={(e) => {
-            e.preventDefault()
-            const form = new FormData(e.currentTarget)
-            const text = String(form.get('title') ?? '').trim()
-            if (!text) return
-            saveCreate(text, Number(form.get('quadrant')) as Quadrant)
-            closeCreate()
-          }}>
-            <label className="modal-field">名称<input name="title" enterKeyHint="done" required /></label>
-            <label className="modal-field">所属象限
-              <select name="quadrant" defaultValue={createDraft.quadrant}><QuadrantChoices /></select>
-            </label>
-            <div className="modal-actions">
-              <button type="button" className="modal-btn" onClick={closeCreate}>取消</button>
-              <button type="submit" className="modal-btn primary">添加</button>
+      />
+      <AnimatePresence>
+        {detailEvent && (
+          <EventDetailDialog
+            key={detailEvent.id}
+            event={detailEvent}
+            onSave={(patch) => updateEvent(detailEvent.id, patch, view)}
+            onClose={() => setDetailId(null)}
+            onAddPhotos={() => startAddPhoto(detailEvent.id)}
+            onDeletePhoto={(id) => void removeEventPhoto(detailEvent.id, id)}
+            photoBusy={photoBusy}
+            photoFailed={photoFailedId === detailEvent.id}
+            onPlan={!recoveryMode && canBindDetail ? () => setBindingId(detailEvent.id) : undefined}
+          />
+        )}
+        {bindingId && <CommitmentBindingDialog key="commitment-binding" initialCardId={bindingId} selectedDate={today}
+          onSaved={() => setDetailId(null)} onClose={() => setBindingId(null)} />}
+        {completing && <CommitmentCompletionDialog key="commitment-completion" commitment={completing} source="quadrant"
+          onClose={() => setCompleting(null)} />}
+        {createDraft && (
+          <QuadrantDialog key="create-event" title="添加事件" width={380} onClose={closeCreate}>
+            <form className="quadrant-create-form" onSubmit={(e) => {
+              e.preventDefault()
+              const form = new FormData(e.currentTarget)
+              const text = String(form.get('title') ?? '').trim()
+              if (!text) return
+              saveCreate(text, Number(form.get('quadrant')) as Quadrant)
+              closeCreate()
+            }}>
+              <label className="modal-field">名称<input name="title" enterKeyHint="done" required /></label>
+              <label className="modal-field">所属象限
+                <select name="quadrant" defaultValue={createDraft.quadrant}><QuadrantChoices /></select>
+              </label>
+              <div className="modal-actions">
+                <button type="button" className="modal-btn" onClick={closeCreate}>取消</button>
+                <button type="submit" className="modal-btn primary">添加</button>
+              </div>
+            </form>
+          </QuadrantDialog>
+        )}
+        {openedGroup && openedMembers.length > 0 && !crossGroup && !detailEvent && (
+          <QuadrantGroupDialog
+            key={openedGroup.id}
+            group={openedGroup}
+            members={openedMembers}
+            candidates={events.filter((event) => event.groupId !== openedGroup.id)}
+            onClose={closeGroupDialog}
+            onRename={(name) => renameEventGroup(openedGroup.id, name)}
+            onMoveGroup={(quadrant) => moveEventGroup(openedMembers[0].id, quadrant)}
+            onMoveMember={(event, quadrant) => moveEventToQuadrant(event.id, quadrant)}
+            onLocate={(event) => { setGroupDialogId(null); locateEvent(event) }}
+            onEdit={(event) => setDetailId(event.id)}
+            onRemove={(id) => {
+              if (openedMembers.length === 1) closeGroupDialog()
+              assignEventToGroup(id, undefined)
+            }}
+            onAdd={addToOpenedGroup}
+          />
+        )}
+        {crossGroup && pendingEvent && (pendingGroup || pendingTarget) && (
+          <QuadrantDialog key="join-group" title="加入卡组？" width={480} onClose={closeCrossGroup}>
+            <p className="quadrant-cross-description">
+              加入「{pendingGroup?.name ?? pendingTarget?.text}」时，要把「{pendingEvent.text}」
+              从「{QUADRANT_META[crossGroup.sourceQuadrant].label}」移到「{QUADRANT_META[crossGroup.targetQuadrant].label}」吗？
+            </p>
+            <div className="quadrant-cross-actions">
+              <button className="modal-btn" type="button" onClick={() => finishCrossGroup(false)}>保留原象限并加入</button>
+              <button className="modal-btn primary" type="button" onClick={() => finishCrossGroup(true)}>移到目标象限并加入</button>
+              <button className="modal-btn" type="button" onClick={closeCrossGroup}>取消</button>
             </div>
-          </form>
-        </QuadrantDialog>
-      )}
-      {openedGroup && openedMembers.length > 0 && !crossGroup && !detailEvent && (
-        <QuadrantGroupDialog
-          group={openedGroup}
-          members={openedMembers}
-          candidates={events.filter((event) => event.groupId !== openedGroup.id)}
-          onClose={closeGroupDialog}
-          onRename={(name) => renameEventGroup(openedGroup.id, name)}
-          onMoveGroup={(quadrant) => moveEventGroup(openedMembers[0].id, quadrant)}
-          onMoveMember={(event, quadrant) => moveEventToQuadrant(event.id, quadrant)}
-          onLocate={(event) => { setGroupDialogId(null); locateEvent(event) }}
-          onEdit={(event) => setDetailId(event.id)}
-          onRemove={(id) => {
-            if (openedMembers.length === 1) closeGroupDialog()
-            assignEventToGroup(id, undefined)
-          }}
-          onAdd={addToOpenedGroup}
-        />
-      )}
-      {crossGroup && pendingEvent && (pendingGroup || pendingTarget) && (
-        <QuadrantDialog title="加入卡组？" width={480} onClose={closeCrossGroup}>
-          <p className="quadrant-cross-description">
-            加入「{pendingGroup?.name ?? pendingTarget?.text}」时，要把「{pendingEvent.text}」
-            从「{QUADRANT_META[crossGroup.sourceQuadrant].label}」移到「{QUADRANT_META[crossGroup.targetQuadrant].label}」吗？
-          </p>
+          </QuadrantDialog>
+        )}
+        {deletePendingId && canCancelOnDelete && <QuadrantDialog
+          key="delete-commitment-card" title="删除已绑定事项的原卡" width={380} onClose={() => setDeletePendingId(null)}>
+          <p>「{deleteCommitment.title}」仍在期限内。请选择保留还是取消绑定。</p>
           <div className="quadrant-cross-actions">
-            <button className="modal-btn" type="button" onClick={() => finishCrossGroup(false)}>保留原象限并加入</button>
-            <button className="modal-btn primary" type="button" onClick={() => finishCrossGroup(true)}>移到目标象限并加入</button>
-            <button className="modal-btn" type="button" onClick={closeCrossGroup}>取消</button>
+            <button type="button" className="modal-btn" onClick={() => { removePendingCard(); setDeletePendingId(null) }}>只删除原卡</button>
+            <button type="button" className="modal-btn primary" onClick={() => { removePendingCard(true); setDeletePendingId(null) }}>删除原卡并取消绑定</button>
           </div>
-        </QuadrantDialog>
-      )}
-      {deletePendingId && (
-        <ConfirmDialog
-          message={`确定删除事件「${events.find((event) => event.id === deletePendingId)?.text ?? '已选事件'}」？`}
-          onConfirm={() => {
-            // 事件连同照片一起删：先摘实体再删事件，避免照片文件成为孤儿。
-            const target = events.find((e) => e.id === deletePendingId)
-            const ids = target?.photos ?? []
-            deleteEvent(deletePendingId)
-            for (const id of ids) forgetPhotoUrl(id)
-            void Promise.all(ids.map((id) => removePhoto(id)))
-            if (selectedId === deletePendingId) setSelectedId(null)
-          }}
-          onCancel={() => setDeletePendingId(null)}
-        />
-      )}
-      {viewer && viewerEvent && (viewerEvent.photos?.length ?? 0) > 0 && (
+        </QuadrantDialog>}
+        {deletePendingId && !canCancelOnDelete && (
+          <ConfirmDialog
+            key="delete-event"
+            message={`确定删除事件「${events.find((event) => event.id === deletePendingId)?.text ?? '已选事件'}」？`}
+            detail={deleteCommitment ? '这条绑定将保留在待排事项中。' : undefined}
+            onConfirm={() => removePendingCard()}
+            onCancel={() => setDeletePendingId(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {viewer && viewerEvent && (viewerEvent.photos?.length ?? 0) > 0 && (
         <ImageViewer
+          key={viewer.eventId}
           photoIds={viewerEvent.photos ?? []}
           initialIndex={viewer.index}
+          origin={viewer.origin}
           caption={viewerEvent.text}
-          onClose={() => setViewer(null)}
+          onClose={() => {
+            setViewer(null)
+            viewer.origin.trigger.focus({ preventScroll: true })
+          }}
         />
-      )}
+        )}
+      </AnimatePresence>
       {/*
         隐藏的文件选择器：常驻 DOM（而不是点菜单时才创建）。
         iOS 要求 `input.click()` 发生在用户手势的同一个任务里，

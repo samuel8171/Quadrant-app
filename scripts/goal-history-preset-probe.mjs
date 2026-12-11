@@ -507,18 +507,20 @@ for (const profile of [
   /*
    * 进入调整顺序模式。
    *
-   * 手机档会切成**全屏面板**（`.preset-sort-sheet`），所以先进一个采样器观察它的
-   * 放大动画 —— 必须在点击之前装好，否则动画已经播完了。
+   * 在打开前采样排序面板背景的裁切范围，确认展开时内容维持原尺寸。
    */
   if (profile.isMobile) {
     await page.evaluate(() => {
       window.__sheetSamples = []
       const t0 = performance.now()
       window.__sheetIv = setInterval(() => {
-        const el = document.querySelector('.preset-sort-sheet')
+        const el = document.querySelector('.preset-sort-sheet .fullscreen-morph-surface')
         if (el) {
           const r = el.getBoundingClientRect()
-          window.__sheetSamples.push({ w: Math.round(r.width), h: Math.round(r.height) })
+          const insets = getComputedStyle(el).clipPath.split(' round ')[0].match(/-?[\d.]+(?=px)/g)?.map(Number) ?? []
+          const right = insets[1] ?? insets[0] ?? 0
+          const left = insets[3] ?? right
+          window.__sheetSamples.push({ visibleWidth: Math.round(r.width - left - right), layoutWidth: Math.round(r.width) })
         }
         if (performance.now() - t0 > 900) clearInterval(window.__sheetIv)
       }, 16)
@@ -543,11 +545,11 @@ for (const profile of [
     )
     check('面板里的列表是纵向（与桌面端同一套排布）', dir === 'column', `flex-direction=${dir}`)
     const sheetSamples = await page.evaluate(() => window.__sheetSamples ?? [])
-    const minW = sheetSamples.length > 0 ? Math.min(...sheetSamples.map((s) => s.w)) : 0
+    const minW = sheetSamples.length > 0 ? Math.min(...sheetSamples.map((s) => s.visibleWidth)) : 0
     check(
-      '打开有放大动画（实测到缩放中间态）',
-      minW > 0 && minW < profile.viewport.width - 4,
-      `最小宽 ${minW}px → 终态 ${profile.viewport.width}px（${sheetSamples.length} 帧）`
+      '面板背景从按钮处展开，内容布局宽度保持稳定',
+      minW > 0 && minW < profile.viewport.width - 4 && sheetSamples.every((sample) => sample.layoutWidth === profile.viewport.width),
+      `最小可见宽度 ${minW}px → 终态 ${profile.viewport.width}px（${sheetSamples.length} 帧）`
     )
 
     /*

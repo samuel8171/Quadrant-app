@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { AnimatePresence } from 'motion/react'
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { MoneyConfig, WeekEvent } from '../../../../shared/types'
+import { courseOccurrences, type CourseOccurrence } from '../../../../shared/timetable'
+import { selectAvailableCommitments, type Commitment } from '../../../../shared/commitments'
+import { CommitmentCompletionDialog, CommitmentScheduleDialog } from '../../pages/CommitmentsPage'
 import { costOfEntry, nightMinutesOf } from '../../../../shared/money'
 import ConfirmDialog from '../ConfirmDialog'
-import GlassSurface from '../glass/GlassSurface'
-import { menuGeometry, useMenuRowHeight } from '../glass/glassMenu'
+import AnimatedGlassMenu from '../glass/AnimatedGlassMenu'
+import GlassModal from '../glass/GlassModal'
 import EventBlock from './EventBlock'
+import CourseTimeBlock from './CourseTimeBlock'
 import EventFormDialog, { type WeeklyFormState } from './EventFormDialog'
 import PresetPanel from './PresetPanel'
 import { withAlpha } from '../../lib/color'
+import { QUADRANT_META } from '../../lib/quadrantMath'
 import { useAppStore } from '../../state/appStore'
 import {
+  DAY_END_MIN,
   DAY_HOUR_PX,
   DAY_PAD_PX,
+  DAY_START_MIN,
+  SNAP_STEP_MIN,
   clampEventStart,
   dateKey,
   eventsOnDate,
@@ -28,9 +36,8 @@ import {
   type SnapHint
 } from '../../lib/weekRules'
 import { shouldCreateOnCanvasClick } from '../../lib/weeklyMobileLayout'
-import { PRESET_DRAG_MIME, carriesPresetDrag, endPresetDrag, getDraggingPresetId } from '../../lib/presetDrag'
+import { carriesPresetDrag, endPresetDrag, getPresetDragTarget, readPresetDragTarget, type PresetDragTarget } from '../../lib/presetDrag'
 import { useCanvasGestures } from '../../hooks/useCanvasGestures'
-import { useClosing } from '../../hooks/useClosing'
 import { useEventBlockScroll } from '../../hooks/useEventBlockScroll'
 import { MOTION_EASE, MOTION_SETTLE_MS } from '../../lib/motion'
 
@@ -75,6 +82,16 @@ interface DeleteTarget {
   title: string
 }
 
+type DropPreview = PresetDragTarget & { startMin: number; endMin: number; color: string }
+interface TouchPresetDrag {
+  id: string
+  pointerId: number
+  source: HTMLSpanElement
+  x: number
+  y: number
+  active: boolean
+}
+
 const GRID_H = 17 * DAY_HOUR_PX
 const CONTENT_H = DAY_PAD_PX * 2 + GRID_H
 const HOURS = Array.from({ length: 18 }, (_, i) => 420 + i * 60)
@@ -113,25 +130,28 @@ export default function DayView({
   const weekEvents = useAppStore((s) => s.data.weekEvents)
   const weekPresets = useAppStore((s) => s.data.weekPresets)
   const money = useAppStore((s) => s.data.money)
+  const timetable = useAppStore((s) => s.data.timetable)
+  const commitments = useAppStore((s) => s.data.commitments)
   const addWeekEvent = useAppStore((s) => s.addWeekEvent)
   const deleteWeekEvent = useAppStore((s) => s.deleteWeekEvent)
   const moveWeekEvent = useAppStore((s) => s.moveWeekEvent)
   const deletePreset = useAppStore((s) => s.deletePreset)
   const setPresetOrder = useAppStore((s) => s.setPresetOrder)
+  const scheduleCommitment = useAppStore((s) => s.scheduleCommitment)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const [form, setForm] = useState<WeeklyFormState | null>(null)
+  const [selectedCourse, setSelectedCourse] = useState<CourseOccurrence | null>(null)
+  const [scheduledCommitment, setScheduledCommitment] = useState<{ item: Commitment; startMin?: number } | null>(null)
+  const [completion, setCompletion] = useState<Commitment | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const { closing: menuClosing, close: closeMenu } = useClosing(() => {
-    setMenu((current) => current === menu ? null : current)
-  })
   const [drag, setDrag] = useState<DragState | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const settleRef = useRef<{ id: string; top: number } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
-  /** 预设拖入时的落点预览（桌面端 HTML5 DnD）。 */
-  const [dropPreview, setDropPreview] = useState<{ startMin: number; presetId: string } | null>(null)
+  const [dropPreview, setDropPreview] = useState<DropPreview | null>(null)
+  const touchPresetDrag = useRef<TouchPresetDrag | null>(null)
   const [tick, setTick] = useState(0)
   /** 拖动结束后短时间内忽略 click（浏览器会在 pointerup 后补发）。 */
   const suppressCanvasClickUntilRef = useRef(0)
@@ -139,6 +159,8 @@ export default function DayView({
 
   const dayKey = dateKey(date)
   const dayEvents = eventsOnDate(weekEvents, dayKey)
+  const courses = courseOccurrences(timetable, dayKey, dayKey)
+  const overlapsCourse = dayEvents.some((event) => courses.some((course) => event.startMin < course.endMin && course.startMin < event.endMin))
   /** 金钱开关关着时整个子系统不参与 —— 事件块也就不显示预估时币（面板根本不会出现）。 */
   const moneyConfig = money?.enabled === true ? money.config : null
 
@@ -173,18 +195,8 @@ export default function DayView({
     return () => window.clearInterval(timer)
   }, [])
 
-  useEffect(() => {
-    if (!menu) return
-    const onDown = (e: PointerEvent): void => {
-      const target = e.target as Element | null
-      if (e.button !== 0 || target?.closest('.day-menu')) return
-      closeMenu()
-    }
-    window.addEventListener('pointerdown', onDown)
-    return () => window.removeEventListener('pointerdown', onDown)
-  }, [menu, closeMenu])
-
   const now = new Date()
+  const available = selectAvailableCommitments({ commitments, weekEvents }, dayKey, now)
   const nowMin = now.getHours() * 60 + now.getMinutes()
   const showNow = nowMin >= 420 && nowMin < 1440
 
@@ -202,7 +214,7 @@ export default function DayView({
     const desired = minuteFromOffsetY(floatingTop - DAY_PAD_PX, DAY_HOUR_PX)
     const hint: SnapHint =
       desired > current.lastDesired ? 'later' : desired < current.lastDesired ? 'earlier' : current.hint
-    const others = dayEvents.filter((event) => event.id !== current.id)
+    const others = [...dayEvents.filter((event) => event.id !== current.id), ...courses]
     const snapStart = snapEventStart(others, current.duration, desired, hint)
     return { ...current, floatingTop, hint, lastDesired: desired, snapStart }
   }
@@ -304,6 +316,27 @@ export default function DayView({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const cancelTouchPresetDrag = useCallback((): void => {
+    const session = touchPresetDrag.current
+    if (!session) return
+    touchPresetDrag.current = null
+    setDropPreview(null)
+    if (session.source.hasPointerCapture(session.pointerId)) session.source.releasePointerCapture(session.pointerId)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') cancelTouchPresetDrag() }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (touchPresetDrag.current && event.pointerId !== touchPresetDrag.current.pointerId) cancelTouchPresetDrag()
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [cancelTouchPresetDrag])
+
   // 拖动在画布外结束（松手于别处 / Esc 取消）时不会再有 dragover，
   // 落点预览会永远留在画面上——这两个 window 级事件做兜底清理。
   useEffect(() => {
@@ -345,56 +378,119 @@ export default function DayView({
     openCreate(clampEventStart(minuteFromOffsetY(y - DAY_PAD_PX, DAY_HOUR_PX), 60))
   }
 
-  const onDropPreset = (e: React.DragEvent): void => {
-    e.preventDefault()
-    setDropPreview(null)
-    const presetId = e.dataTransfer.getData(PRESET_DRAG_MIME) || getDraggingPresetId()
-    endPresetDrag()
-    const preset = weekPresets.find((p) => p.id === presetId)
+  const getDropPreview = (target: PresetDragTarget, clientY: number): DropPreview | null => {
+    const minute = minuteFromOffsetY(contentY(clientY) - DAY_PAD_PX, DAY_HOUR_PX)
+    if (target.kind === 'commitment') {
+      const item = available.find(({ id }) => id === target.id)
+      if (!item) return null
+      const duration = item.durationMin ?? 30
+      const lastStart = Math.floor((DAY_END_MIN - duration) / SNAP_STEP_MIN) * SNAP_STEP_MIN
+      const startMin = Math.max(DAY_START_MIN, Math.min(Math.round(minute / SNAP_STEP_MIN) * SNAP_STEP_MIN, lastStart))
+      return { ...target, startMin, endMin: startMin + duration, color: QUADRANT_META[item.quadrant].color }
+    }
+    const preset = weekPresets.find(({ id }) => id === target.id)
+    if (!preset) return null
+    const startMin = clampEventStart(minute, preset.durationMin)
+    return { ...target, startMin, endMin: startMin + preset.durationMin, color: preset.color }
+  }
+
+  const previewDrop = (target: PresetDragTarget, clientY: number): void => {
+    const next = getDropPreview(target, clientY)
+    setDropPreview((previous) => previous && next && previous.kind === next.kind && previous.id === next.id &&
+      previous.startMin === next.startMin && previous.endMin === next.endMin && previous.color === next.color ? previous : next)
+  }
+
+  const commitPresetDrop = (target: PresetDragTarget, clientY: number): void => {
+    const preview = getDropPreview(target, clientY)
+    if (!preview) return
+    const { startMin, endMin } = preview
+    const conflicts = courses.some((course) => startMin < course.endMin && course.startMin < endMin)
+    if (target.kind === 'commitment') {
+      const item = available.find(({ id }) => id === target.id)
+      if (!item) return
+      if (conflicts || !scheduleCommitment(item.id, { date: dayKey, startMin, endMin })) {
+        setScheduledCommitment({ item, startMin })
+      }
+      return
+    }
+    const preset = weekPresets.find(({ id }) => id === target.id)
     if (!preset) return
-    const y = contentY(e.clientY)
-    const start = clampEventStart(
-      minuteFromOffsetY(y - DAY_PAD_PX, DAY_HOUR_PX),
-      preset.durationMin
-    )
+    if (conflicts) {
+      openCreate(startMin, preset.id)
+      return
+    }
     addWeekEvent({
       date: dayKey,
       title: preset.title,
       color: preset.color,
       quadrant: preset.quadrant,
-      startMin: start,
-      endMin: start + preset.durationMin,
+      startMin,
+      endMin,
       remark: preset.remark,
       presetId: preset.id
     })
   }
 
+  const onDropPreset = (event: React.DragEvent): void => {
+    const target = readPresetDragTarget(event.dataTransfer)
+    if (!target) return
+    event.preventDefault()
+    setDropPreview(null)
+    endPresetDrag()
+    commitPresetDrop(target, event.clientY)
+  }
+
+  const touchHitsTimeline = (event: ReactPointerEvent<HTMLSpanElement>): boolean => {
+    const hit = document.elementFromPoint(event.clientX, event.clientY)
+    return Boolean(hit && canvasRef.current?.contains(hit))
+  }
+
+  const onPresetTouchStart = (event: ReactPointerEvent<HTMLSpanElement>, id: string): void => {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return
+    const source = event.currentTarget
+    touchPresetDrag.current = { id, source, pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false }
+    source.setPointerCapture(event.pointerId)
+  }
+
+  const onPresetTouchMove = (event: ReactPointerEvent<HTMLSpanElement>): void => {
+    const session = touchPresetDrag.current
+    if (!session || session.pointerId !== event.pointerId) return
+    if (!session.active && Math.hypot(event.clientX - session.x, event.clientY - session.y) < 8) return
+    session.active = true
+    if (touchHitsTimeline(event)) previewDrop({ kind: 'commitment', id: session.id }, event.clientY)
+    else setDropPreview(null)
+  }
+
+  const finishPresetTouch = (event: ReactPointerEvent<HTMLSpanElement>, drop: boolean): void => {
+    const session = touchPresetDrag.current
+    if (!session || session.pointerId !== event.pointerId) return
+    cancelTouchPresetDrag()
+    if (drop && session.active && touchHitsTimeline(event)) {
+      suppressCanvasClickUntilRef.current = performance.now() + CLICK_SUPPRESS_MS
+      commitPresetDrop({ kind: 'commitment', id: session.id }, event.clientY)
+    }
+  }
+
   const menuEvent = menu ? weekEvents.find((ev) => ev.id === menu.eventId) : undefined
   const dragEvent = drag ? weekEvents.find((ev) => ev.id === drag.id) : undefined
-  const dropPreviewPreset = dropPreview
-    ? weekPresets.find((p) => p.id === dropPreview.presetId)
-    : undefined
-  // 行高按断点变化（桌面 34 / 手机 48），从 CSS 读回，见 glassMenu.ts
-  const menuRowH = useMenuRowHeight()
-
-  /*
-   * 日视图菜单的项。
-   * 做成数组而不是两块 JSX，是因为玻璃体的中心点按「行数」推出——
-   * 行数写死的话，将来加一项菜单就会静默错位。
-   */
+  const menuCommitment = commitments?.find((item) => item.id === menuEvent?.commitmentId && !item.completion && !item.canceledAt)
   const menuItems = menuEvent
     ? [
+        ...(menuCommitment ? [{
+          key: 'commitment-complete', label: '登记完成', danger: false,
+          onSelect: (): void => setCompletion(menuCommitment)
+        }] : []),
         {
           key: 'edit',
           label: '修改信息',
           danger: false,
-          run: (): void => setForm({ kind: 'event-edit', event: menuEvent })
+          onSelect: (): void => setForm({ kind: 'event-edit', event: menuEvent })
         },
         {
           key: 'delete',
           label: '删除',
           danger: true,
-          run: (): void =>
+          onSelect: (): void =>
             setDeleteTarget({ kind: 'event', id: menuEvent.id, title: menuEvent.title })
         }
       ]
@@ -426,6 +522,10 @@ export default function DayView({
           </button>
         )}
       </div>
+      {overlapsCourse && <p className="planner-temporary planner-error" role="status">当天有事项与课程时间重叠。</p>}
+      {courses.some((course) => course.startMin < 420) && <p className="planner-temporary planner-muted">
+        07:00 前的课程：{courses.filter((course) => course.startMin < 420).map((course) => course.title).join('、')}。请在课表查看完整时段。
+      </p>}
       <div className={`day-body ${slideClass ?? ''}`} key={dayKey}>
         <div className="day-scroll" ref={scrollRef}>
           <div className="day-gutter">
@@ -463,17 +563,8 @@ export default function DayView({
               if (!carriesPresetDrag(e.dataTransfer.types)) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'copy'
-              const preset = weekPresets.find((p) => p.id === getDraggingPresetId())
-              if (!preset) return
-              const start = clampEventStart(
-                minuteFromOffsetY(contentY(e.clientY) - DAY_PAD_PX, DAY_HOUR_PX),
-                preset.durationMin
-              )
-              setDropPreview((prev) =>
-                prev && prev.startMin === start && prev.presetId === preset.id
-                  ? prev
-                  : { startMin: start, presetId: preset.id }
-              )
+              const target = getPresetDragTarget()
+              if (target) previewDrop(target, e.clientY)
             }}
             onDragLeave={(e) => {
               // 在画布内部子元素之间移动同样会触发 dragleave，只认真正离开画布的那一次。
@@ -500,6 +591,8 @@ export default function DayView({
                 <span className="now-label">{minutesToLabel(nowMin)}</span>
               </div>
             )}
+            {courses.map((course) => <CourseTimeBlock key={course.id} course={course} hourPx={DAY_HOUR_PX} padding={DAY_PAD_PX}
+              onOpen={() => setSelectedCourse(course)} />)}
             {dayEvents.map((event) => {
               const height = eventHeightPx(event.startMin, event.endMin, DAY_HOUR_PX)
               const top = DAY_PAD_PX + eventTopPx(event.startMin, DAY_HOUR_PX)
@@ -534,23 +627,22 @@ export default function DayView({
                 </span>
               </div>
             )}
-            {dropPreview && dropPreviewPreset && (
+            {dropPreview && (
               <div
                 className="day-event-ghost drop-preview"
                 style={{
                   top: DAY_PAD_PX + eventTopPx(dropPreview.startMin, DAY_HOUR_PX),
                   height: eventHeightPx(
                     dropPreview.startMin,
-                    dropPreview.startMin + dropPreviewPreset.durationMin,
+                    dropPreview.endMin,
                     DAY_HOUR_PX
                   ),
-                  background: withAlpha(dropPreviewPreset.color, 0.22),
-                  borderColor: withAlpha(dropPreviewPreset.color, 0.9)
+                  background: withAlpha(dropPreview.color, 0.22),
+                  borderColor: withAlpha(dropPreview.color, 0.9)
                 }}
               >
                 <span className="day-event-ghost-time">
-                  {minutesToLabel(dropPreview.startMin)}-
-                  {minutesToLabel(dropPreview.startMin + dropPreviewPreset.durationMin)}
+                  {minutesToLabel(dropPreview.startMin)}-{minutesToLabel(dropPreview.endMin)}
                 </span>
               </div>
             )}
@@ -558,6 +650,9 @@ export default function DayView({
         </div>
         <PresetPanel
           presets={weekPresets}
+          commitments={available}
+          onSchedule={(item) => setScheduledCommitment({ item })}
+          commitmentTouch={{ start: onPresetTouchStart, move: onPresetTouchMove, finish: finishPresetTouch }}
           onAdd={() => setForm({ kind: 'preset-create' })}
           onEdit={(preset) => setForm({ kind: 'preset-edit', preset })}
           onUse={(preset) => openCreate(defaultCreateStart(), preset.id)}
@@ -567,47 +662,36 @@ export default function DayView({
           onReorder={setPresetOrder}
         />
       </div>
-      {form && <EventFormDialog form={form} onClose={() => setForm(null)} />}
-      {menu && createPortal(
-        /*
-         * 菜单项走数组而不是两块 JSX：玻璃体的中心点按「行数」算，
-         * 硬写行数就会在将来加一项时静默错位。让行数由数据推出。
-         *
-         * `day-menu` 类留在定位层上：DayView 的「点外面关闭」判定用的是
-         * `target.closest('.day-menu')`，它沿 DOM 祖先链上溯，落在定位层即可命中。
-         */
-        <GlassSurface
-          {...menuGeometry(menu.x, menu.y, menuItems.length, menuRowH)}
-          layerClassName="gs-layer--menu day-menu"
-          contentRole="menu"
-          anim={menuClosing ? 'out' : 'in'}
-        >
-          {menuItems.map(({ key, label, danger, run }) => (
-            <button
-              key={key}
-              role="menuitem"
-              className={`context-item${danger ? ' danger' : ''}`}
-              onClick={() => {
-                run()
-                closeMenu()
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </GlassSurface>,
-        document.body
-      )}
-      {deleteTarget && (
-        <ConfirmDialog
-          message={`确定删除「${deleteTarget.title}」？`}
-          onConfirm={() => {
-            if (deleteTarget.kind === 'event') deleteWeekEvent(deleteTarget.id)
-            else deletePreset(deleteTarget.id)
-          }}
-          onCancel={() => setDeleteTarget(null)}
-        />
-      )}
+      <AnimatePresence>
+        {form && <EventFormDialog key="event-form" form={form} onClose={() => setForm(null)} />}
+        {scheduledCommitment && <CommitmentScheduleDialog key="commitment-schedule" commitment={scheduledCommitment.item} selectedDate={dayKey}
+          initialStartMin={scheduledCommitment.startMin}
+          onClose={() => setScheduledCommitment(null)} onSaved={(savedDate) => {
+            setScheduledCommitment(null)
+            if (savedDate !== dayKey) onShiftDay(Math.round((Date.parse(savedDate) - Date.parse(dayKey)) / 86_400_000))
+          }} />}
+        {completion && <CommitmentCompletionDialog key="commitment-completion" commitment={completion} defaultDate={dayKey} source="schedule" onClose={() => setCompletion(null)} />}
+        {selectedCourse && <GlassModal key="course-details" onMaskClick={() => setSelectedCourse(null)}>
+          <h3>{selectedCourse.title}</h3>
+          <p>{selectedCourse.date} · {minutesToLabel(selectedCourse.startMin)}–{minutesToLabel(selectedCourse.endMin)}</p>
+          {selectedCourse.location && <p>{selectedCourse.location}</p>}
+          {selectedCourse.remark && <p>{selectedCourse.remark}</p>}
+          <div className="modal-actions"><button className="modal-btn" type="button" onClick={() => setSelectedCourse(null)}>关闭</button></div>
+        </GlassModal>}
+        {deleteTarget && (
+          <ConfirmDialog
+            key="delete-target"
+            message={`确定删除「${deleteTarget.title}」？`}
+            onConfirm={() => {
+              if (deleteTarget.kind === 'event') deleteWeekEvent(deleteTarget.id)
+              else deletePreset(deleteTarget.id)
+            }}
+            onCancel={() => setDeleteTarget(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatedGlassMenu placement={menu} layerClassName="day-menu" items={menuItems}
+        onClose={() => setMenu((current) => current === menu ? null : current)} />
       <span className="tick-sink">{tick}</span>
     </div>
   )

@@ -1,4 +1,5 @@
 import type { AppData } from '../../../shared/types'
+import { validAppData } from '../../../shared/appDataCodec'
 
 /**
  * 云端数据的形状校验。**故意与 cloudSync2.ts 分开。**
@@ -14,8 +15,7 @@ import type { AppData } from '../../../shared/types'
  * 这个耦合就断了。
  */
 export function validCloudData(value: unknown): value is AppData {
-  const d = value as Partial<AppData> | null
-  return !!d && d.version === 2 && Array.isArray(d.goals) && Array.isArray(d.events) && Array.isArray(d.weekPresets) && Array.isArray(d.weekEvents)
+  return validAppData(value)
 }
 
 /**

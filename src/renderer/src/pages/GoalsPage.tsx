@@ -13,12 +13,11 @@ import {
   Trash2
 } from 'lucide-react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
+import { AnimatePresence } from 'motion/react'
 import type { GoalType, Subtask } from '../../../shared/types'
 import ConfirmDialog from '../components/ConfirmDialog'
-import GlassSurface from '../components/glass/GlassSurface'
-import { clampMenuCenter, MENU_PAD, useMenuRowHeight } from '../components/glass/glassMenu'
+import AnimatedGlassMenu, { type GlassMenuItem } from '../components/glass/AnimatedGlassMenu'
 import GoalDetailDialog from '../components/GoalDetailDialog'
-import { useClosing } from '../hooks/useClosing'
 import {
   COMPLETION_HOLD_MS,
   MAX_GROUPS,
@@ -337,25 +336,28 @@ function GoalColumn({
           添加{title}
         </button>
       )}
-      {detailGoal && (
-        <GoalDetailDialog
-          title={detailGoal.title}
-          remark={detailGoal.remark}
-          onSave={(remark) => updateGoalRemark(detailGoal.id, remark)}
-          onClose={() => setDetailId(null)}
-        />
-      )}
-      {deletePendingGoal && (
-        <ConfirmDialog
-          message={`确定删除目标「${deletePendingGoal.title}」？`}
-          onConfirm={() => useAppStore.getState().deleteGoal(deletePendingGoal.id)}
-          onCancel={() => setDeletePendingId(null)}
-        />
-      )}
-      {moreGoal && (
+      <AnimatePresence>
+        {detailGoal && (
+          <GoalDetailDialog
+            key="goal-details"
+            title={detailGoal.title}
+            remark={detailGoal.remark}
+            onSave={(remark) => updateGoalRemark(detailGoal.id, remark)}
+            onClose={() => setDetailId(null)}
+          />
+        )}
+        {deletePendingGoal && (
+          <ConfirmDialog
+            key="delete-goal"
+            message={`确定删除目标「${deletePendingGoal.title}」？`}
+            onConfirm={() => useAppStore.getState().deleteGoal(deletePendingGoal.id)}
+            onCancel={() => setDeletePendingId(null)}
+          />
+        )}
+      </AnimatePresence>
         <OverflowMenu
           onClose={() => setMoreForId(null)}
-          items={[
+          items={moreGoal ? [
             { label: '详细信息', icon: Info, onSelect: () => setDetailId(moreGoal.id) },
             {
               label: '编辑',
@@ -366,9 +368,8 @@ function GoalColumn({
               }
             },
             { label: '删除', icon: Trash2, danger: true, onSelect: () => setDeletePendingId(moreGoal.id) }
-          ]}
+          ] : []}
         />
-      )}
     </section>
   )
 }
@@ -472,25 +473,28 @@ function GoalHistoryPage({ type, holding, onToggle, onClose }: GoalHistoryPagePr
           ))}
         </div>
       )}
-      {detailGoal && (
-        <GoalDetailDialog
-          title={detailGoal.title}
-          remark={detailGoal.remark}
-          onSave={(remark) => useAppStore.getState().updateGoalRemark(detailGoal.id, remark)}
-          onClose={() => setDetailId(null)}
-        />
-      )}
-      {deletePendingGoal && (
-        <ConfirmDialog
-          message={`确定删除目标「${deletePendingGoal.title}」？`}
-          onConfirm={() => useAppStore.getState().deleteGoal(deletePendingGoal.id)}
-          onCancel={() => setDeletePendingId(null)}
-        />
-      )}
-      {moreGoal && (
+      <AnimatePresence>
+        {detailGoal && (
+          <GoalDetailDialog
+            key="goal-details"
+            title={detailGoal.title}
+            remark={detailGoal.remark}
+            onSave={(remark) => useAppStore.getState().updateGoalRemark(detailGoal.id, remark)}
+            onClose={() => setDetailId(null)}
+          />
+        )}
+        {deletePendingGoal && (
+          <ConfirmDialog
+            key="delete-goal"
+            message={`确定删除目标「${deletePendingGoal.title}」？`}
+            onConfirm={() => useAppStore.getState().deleteGoal(deletePendingGoal.id)}
+            onCancel={() => setDeletePendingId(null)}
+          />
+        )}
+      </AnimatePresence>
         <OverflowMenu
           onClose={() => setMoreForId(null)}
-          items={[
+          items={moreGoal ? [
             { label: '详细信息', icon: Info, onSelect: () => setDetailId(moreGoal.id) },
             {
               label: '删除',
@@ -498,102 +502,18 @@ function GoalHistoryPage({ type, holding, onToggle, onClose }: GoalHistoryPagePr
               danger: true,
               onSelect: () => setDeletePendingId(moreGoal.id)
             }
-          ]}
+          ] : []}
         />
-      )}
     </div>
   )
 }
 
-interface OverflowItem {
-  label: string
-  icon: typeof Info
-  danger?: boolean
-  onSelect: () => void
-}
-
-/**
- * 窄屏卡片操作的弹出菜单。
- *
- * 形态是「贴底弹出的抽屉菜单」，不跟随指针：窄屏上手指按住的是卡片，
- * 菜单出现在底部拇指区比压在指尖下方更好点。因此定位不走 menuGeometry
- * （那是「左上角对齐指针」的语义），而是自己算底部锚点，见下面的 center。
- *
- * 玻璃化之后**不再复用 `.context-menu`**：它的手机档自带一套手搓的
- * backdrop-filter 与 left/right 定位，会和玻璃层抢同一批属性（背景糊两层、
- * 定位被 over-constrain）。行高仍读同一个 `--gs-menu-row`（手机 48px），
- * 与另外两处菜单同源。
- */
-function OverflowMenu({
-  items,
-  onClose
-}: {
-  items: OverflowItem[]
+function OverflowMenu({ items, onClose }: {
+  items: Omit<Extract<GlassMenuItem, { onSelect: () => void }>, 'key'>[]
   onClose: () => void
 }): JSX.Element {
-  const { closing, close } = useClosing(onClose)
-
-  useEffect(() => {
-    const onDown = (e: PointerEvent): void => {
-      const target = e.target as Element | null
-      /*
-       * 判据是玻璃的**定位层**而不是菜单本身。它是菜单的 DOM 祖先，
-       * `closest` 沿祖先链上溯即可命中，且不受该层 `pointer-events: none`
-       * 的影响（closest 只看树结构，不看命中测试）。
-       * 用 .gs-layer--menu 与另外两处菜单保持一致。
-       */
-      if (target && target.closest('.gs-layer--menu')) return
-      close()
-    }
-    window.addEventListener('pointerdown', onDown)
-    return () => window.removeEventListener('pointerdown', onDown)
-  }, [close])
-
-  const rowH = useMenuRowHeight()
-  const panelH = items.length * rowH + MENU_PAD * 2
-
-  return (
-    <GlassSurface
-      /*
-       * 中心点 = 面板底边再上移半个面板高。
-       * 底边距底部 `12px + 导航条高 + 安全区`——与改动前 `.context-menu`
-       * 手机档的 `bottom` 表达式逐字一致，改一处要同步另一处。
-       * 全程 CSS 表达式，不需要测量，因此不会出现"先错位再纠正"的闪动。
-       *
-       * 外面再套一层 `clampMenuCenter`：这条例子里 `panelH/2` 是"往上退"的量，
-       * 菜单项一多（或横屏这类矮视口）就会退到屏幕上方之外 —— 它的底边约束是硬的，
-       * 但**上边不是**。钳制后最多与顶部保持 8px 间距，绝不会有一半菜单跑出屏幕。
-       */
-      center={{
-        top: clampMenuCenter(
-          `calc(100% - 12px - var(--mobile-nav-height) - env(safe-area-inset-bottom) - ${panelH / 2}px)`,
-          panelH / 2
-        ),
-        left: '50%'
-      }}
-      /* 改动前是 left/right 各 12px，故内容宽 = 100vw − 24 − 两侧内边距 */
-      contentWidth={`calc(100vw - ${24 + MENU_PAD * 2}px)`}
-      padding={`${MENU_PAD}px`}
-      layerClassName="gs-layer--menu"
-      contentRole="menu"
-      anim={closing ? 'out' : 'in'}
-    >
-      {items.map(({ label, icon: Icon, danger, onSelect }) => (
-        <button
-          key={label}
-          role="menuitem"
-          className={`context-item${danger ? ' danger' : ''}`}
-          onClick={() => {
-            onSelect()
-            close()
-          }}
-        >
-          <Icon size={15} />
-          {label}
-        </button>
-      ))}
-    </GlassSurface>
-  )
+  return <AnimatedGlassMenu placement={items.length ? 'drawer' : null} onClose={onClose}
+    items={items.map((item) => ({ ...item, key: item.label }))} />
 }
 
 function LongTermDetailPage({
@@ -748,30 +668,35 @@ function LongTermDetailPage({
           ))}
         </div>
       </div>
-      {detailSubtask && (
-        <GoalDetailDialog
-          title={detailSubtask.title}
-          remark={detailSubtask.remark}
-          onSave={(remark) => updateSubtaskRemark(goalId, detailSubtask.id, remark)}
-          onClose={() => setDetailSubtaskId(null)}
-        />
-      )}
-      {deletePendingSubtask && (
-        <ConfirmDialog
-          message={`确定删除子目标「${deletePendingSubtask.title}」？`}
-          onConfirm={() => deleteSubtask(goalId, deletePendingSubtask.id)}
-          onCancel={() => setDeletePendingSubtaskId(null)}
-        />
-      )}
-      {deletePendingGroup !== null && (
-        <ConfirmDialog
-          message={`确定删除「${groupTitleOf(goal, deletePendingGroup)}」？组内 ${
-            goal.subtasks.filter((s) => s.group === deletePendingGroup).length
-          } 个子目标将一并删除。`}
-          onConfirm={() => removeGroup(goalId, deletePendingGroup)}
-          onCancel={() => setDeletePendingGroup(null)}
-        />
-      )}
+      <AnimatePresence>
+        {detailSubtask && (
+          <GoalDetailDialog
+            key="subtask-details"
+            title={detailSubtask.title}
+            remark={detailSubtask.remark}
+            onSave={(remark) => updateSubtaskRemark(goalId, detailSubtask.id, remark)}
+            onClose={() => setDetailSubtaskId(null)}
+          />
+        )}
+        {deletePendingSubtask && (
+          <ConfirmDialog
+            key="delete-subtask"
+            message={`确定删除子目标「${deletePendingSubtask.title}」？`}
+            onConfirm={() => deleteSubtask(goalId, deletePendingSubtask.id)}
+            onCancel={() => setDeletePendingSubtaskId(null)}
+          />
+        )}
+        {deletePendingGroup !== null && (
+          <ConfirmDialog
+            key="delete-group"
+            message={`确定删除「${groupTitleOf(goal, deletePendingGroup)}」？组内 ${
+              goal.subtasks.filter((s) => s.group === deletePendingGroup).length
+            } 个子目标将一并删除。`}
+            onConfirm={() => removeGroup(goalId, deletePendingGroup)}
+            onCancel={() => setDeletePendingGroup(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -958,16 +883,14 @@ function GroupCard({
           添加子目标
         </button>
       </div>
-      {moreSubtask && (
         <OverflowMenu
           onClose={() => setMoreSubtaskId(null)}
-          items={[
+          items={moreSubtask ? [
             { label: '详细信息', icon: Info, onSelect: () => onDetail(moreSubtask) },
             { label: '编辑', icon: Pencil, onSelect: () => onStartEdit(moreSubtask) },
             { label: '删除', icon: Trash2, danger: true, onSelect: () => onDelete(moreSubtask) }
-          ]}
+          ] : []}
         />
-      )}
     </section>
   )
 }

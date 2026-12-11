@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import DesktopTitleBar from './components/DesktopTitleBar'
 import ErrorBoundary from './components/ErrorBoundary'
+import { installGlassTriggerCapture } from './components/glass/glassTrigger'
+import { isAndroidRuntime, isAndroidTablet } from './lib/androidRuntime'
 import { restoreDesktopWallpaper } from './lib/desktopWallpaper'
+import { startGlassScrollbars } from './lib/glassScrollbars'
 import { isDesktopRuntime } from './lib/platformApi'
 import './styles/theme.css'
 import './styles/page-glass.css'
@@ -24,26 +27,34 @@ if (isStandalone) {
   document.documentElement.dataset.standalone = 'true'
 }
 
-if (isDesktopRuntime()) {
-  restoreDesktopWallpaper()
-} else {
-  document.documentElement.setAttribute('data-web-glass', '')
-  document.documentElement.setAttribute('data-page-glass', '')
+const electron = isDesktopRuntime()
+
+function mountRenderer(desktopAppearance: boolean): void {
+  if (desktopAppearance && !electron) document.documentElement.setAttribute('data-android-tablet', '')
+  if (desktopAppearance) restoreDesktopWallpaper()
+  if (!desktopAppearance) {
+    document.documentElement.setAttribute('data-web-glass', '')
+    document.documentElement.setAttribute('data-page-glass', '')
+  }
+
+  const windowControls = window.quadrantWindow
+  if (windowControls) document.documentElement.setAttribute('data-desktop-titlebar', '')
+
+  startGlassScrollbars()
+  const stopGlassTriggerCapture = installGlassTriggerCapture()
+  import.meta.hot?.dispose(stopGlassTriggerCapture)
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      {windowControls && <DesktopTitleBar controls={windowControls} />}
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </React.StrictMode>
+  )
 }
 
-const windowControls = window.quadrantWindow
-if (windowControls) document.documentElement.setAttribute('data-desktop-titlebar', '')
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {windowControls && <DesktopTitleBar controls={windowControls} />}
-    {/*
-      顶层错误边界。此前没有它，任何一处渲染期异常都会让 React 卸载整棵树、
-      窗口只剩底色——「桌面端打开无画面」有一半是它放大的（另一半见
-      components/glass/GlassSurface.tsx 的 ④）。
-    */}
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-)
+if (!electron && isAndroidRuntime()) {
+  void isAndroidTablet(Math.min(window.screen.width, window.screen.height)).then(mountRenderer)
+} else {
+  mountRenderer(electron)
+}

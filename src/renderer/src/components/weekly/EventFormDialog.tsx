@@ -17,9 +17,10 @@ import {
   normalizeDuration
 } from '../../lib/weekRules'
 import { useAppStore } from '../../state/appStore'
+import { overlappingCourses } from '../../../../shared/timetable'
 import ConfirmDialog from '../ConfirmDialog'
 import GlassModal, { shouldAutoFocusModalInput } from '../glass/GlassModal'
-import { useClosing } from '../../hooks/useClosing'
+import { useModalClosing } from '../../hooks/useModalClosing'
 
 export type WeeklyFormState =
   | { kind: 'preset-create' }
@@ -115,7 +116,7 @@ function initState(form: WeeklyFormState, presets: WeekPreset[] = []): FieldStat
 }
 
 export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
   const addPreset = useAppStore((s) => s.addPreset)
   const updatePreset = useAppStore((s) => s.updatePreset)
   const deletePreset = useAppStore((s) => s.deletePreset)
@@ -123,6 +124,7 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
   const updateWeekEvent = useAppStore((s) => s.updateWeekEvent)
   const deleteWeekEvent = useAppStore((s) => s.deleteWeekEvent)
   const weekPresets = useAppStore((s) => s.data.weekPresets)
+  const timetable = useAppStore((s) => s.data.timetable)
 
   const [fields, setFields] = useState<FieldState>(() => initState(form, weekPresets))
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -137,6 +139,8 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
 
   const isPreset = form.kind === 'preset-create' || form.kind === 'preset-edit'
   const isEdit = form.kind === 'preset-edit' || form.kind === 'event-edit'
+  const eventDate = form.kind === 'event-create' ? form.date : form.kind === 'event-edit' ? form.event.date : null
+  const courseConflicts = eventDate ? overlappingCourses(timetable, eventDate, fields.startMin, fields.endMin) : []
   /*
    * 下拉里的预设与左侧面板**用同一个顺序**：都取 `weekPresets` 的数组顺序。
    * 面板曾按 `createdAt` 重排，而下拉这里也照抄了一份；两者一旦分叉，用户
@@ -260,7 +264,8 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
         showInQuadrant: fields.showInQuadrant
       })
       if (!result.ok) {
-        setFields((f) => ({ ...f, error: '该象限事件已达30个，无法继续添加' }))
+        setFields((f) => ({ ...f, error: result.reason === 'commitment-schedule'
+          ? '此排程需要在事项期限内，且只关联原四象限卡片。' : '该象限事件已达30个，无法继续添加' }))
         return
       }
     }
@@ -299,7 +304,7 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
        *    （那条规则本来就是为这个弹窗写的，见 glass.css §七）。
        */}
       <GlassModal
-        closing={closing}
+        closing={closing} onExitComplete={finishClose} onReopen={reopen}
         onMaskClick={close}
         className="weekly-dialog"
         contentWidth="min(412px, calc(100vw - 96px))"
@@ -548,6 +553,7 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
           />
         </label>
         {fields.error && <div className="dialog-error">{fields.error}</div>}
+        {courseConflicts.length > 0 && <p className="planner-error" role="status">与课程重叠：{courseConflicts.map((course) => course.title).join('、')}</p>}
         <div className="modal-actions">
           {isEdit && (
             <button className="modal-btn danger" onClick={() => setConfirmDelete(true)}>
@@ -560,7 +566,7 @@ export default function EventFormDialog({ form, onClose }: Props): JSX.Element {
             取消
           </button>
           <button className="modal-btn primary" onClick={save}>
-            保存
+            {courseConflicts.length ? '仍然保存' : '保存'}
           </button>
         </div>
       </GlassModal>

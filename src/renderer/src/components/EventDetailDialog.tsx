@@ -3,7 +3,7 @@ import { ImagePlus, Trash2 } from 'lucide-react'
 import type { Quadrant, QuadrantEvent } from '../../../shared/types'
 import { MAX_EVENT_PHOTOS } from '../../../shared/types'
 import { autoEventWidth, QUADRANT_META } from '../lib/quadrantMath'
-import { useClosing } from '../hooks/useClosing'
+import { useModalClosing } from '../hooks/useModalClosing'
 import { usePhotoUrls } from '../hooks/usePhotoUrls'
 import ConfirmDialog from './ConfirmDialog'
 import GlassModal, { shouldAutoFocusModalInput } from './glass/GlassModal'
@@ -16,12 +16,13 @@ interface Props {
   onDeletePhoto: (photoId: string) => void
   photoBusy: boolean
   photoFailed: boolean
+  onPlan?: () => void
 }
 
 export default function EventDetailDialog({
-  event, onSave, onClose, onAddPhotos, onDeletePhoto, photoBusy, photoFailed
+  event, onSave, onClose, onAddPhotos, onDeletePhoto, photoBusy, photoFailed, onPlan
 }: Props): JSX.Element {
-  const { closing, close } = useClosing(onClose)
+  const { closing, close, reopen, finish: finishClose } = useModalClosing(onClose)
   const { text: title, quadrant: eventQuadrant, remark: eventRemark, deadline: eventDeadline, escalateAt: eventEscalateAt } = event
   const [text, setText] = useState(title)
   const [quadrant, setQuadrant] = useState<Quadrant>(eventQuadrant)
@@ -57,7 +58,7 @@ export default function EventDetailDialog({
   }
 
   return (<>
-    <GlassModal closing={closing} onMaskClick={close}>
+    <GlassModal closing={closing} onExitComplete={finishClose} onReopen={reopen} onMaskClick={close}>
       <h3>事件详细信息</h3>
       <label className="modal-field">
         名称
@@ -127,6 +128,7 @@ export default function EventDetailDialog({
         )}
       </section>
       <div className="modal-actions">
+        {onPlan && <button type="button" className="modal-btn" onClick={onPlan}>绑定到某天／某周</button>}
         <button className="modal-btn" onClick={close}>
           取消
         </button>

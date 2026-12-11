@@ -30,7 +30,7 @@ interface Props {
   onActivate?: (trigger: HTMLDivElement) => void
   onSelect: () => void
   /** 短按缩略图 → 打开大图查看器，参数为该图在本事件照片里的下标。 */
-  onOpenPhoto: (index: number) => void
+  onOpenPhoto: (index: number, trigger: HTMLButtonElement) => void
   /** 删除单张照片（下标）。 */
   onDeletePhoto: (index: number) => void
   onContextMenu: (e: React.MouseEvent, event: QuadrantEvent) => void
@@ -204,7 +204,7 @@ export default function EventCard({
                 className="event-photo"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onOpenPhoto(index)
+                  onOpenPhoto(index, e.currentTarget)
                 }}
                 title={`查看第 ${index + 1} 张`}
               >

@@ -24,3 +24,6 @@ export const MOTION_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 
 /** 落位（拖拽松手后归位）比让位略短促一点，避免拖泥带水。 */
 export const MOTION_SETTLE_MS = 180
+
+/** Shared spring for dialog geometry. Content fades have their own timing. */
+export const GLASS_MODAL_SPRING = { type: 'spring', stiffness: 350, damping: 30, mass: 0.8 } as const
